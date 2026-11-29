@@ -1,0 +1,16 @@
+# Copy this file to config.local.toml and point it at your own copies of the data.
+# config.local.toml is ignored by git: CRSP is licensed and cannot be published.
+
+[paths]
+# CRSP daily stock file, CIZ format, one row per PERMNO and day. Needed columns:
+# PERMNO, DlyCalDt, DlyRet, DlyPrc, DlyCap, DlyDelFlg, SecurityType, SecuritySubType,
+# ShareType, USIncFlg, PrimaryExch, TradingStatusFlg, ConditionalType,
+# DelActionType, DelReasonType.
+crsp_daily = "path/to/crsp_daily.parquet"
+
+# Fama-French daily factors (Ken French data library), columns:
+# date, mkt_rf, smb, hml, rmw, cma, mom, rf  (decimal returns, not percent).
+ff_daily = "path/to/ff_factors_daily.parquet"
+
+# Where built arrays and tables are written (relative to the repository root).
+cache = "cache"
