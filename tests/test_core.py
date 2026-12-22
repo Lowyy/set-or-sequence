@@ -4,10 +4,11 @@ Run with:  python -m pytest tests
 """
 
 import numpy as np
+import pandas as pd
 import pytest
 import torch
 
-from sos import losses
+from sos import losses, metrics
 from sos.models import (QUANTILE_LEVELS, count_parameters, make_model,
                         raw_output_to_quantiles)
 from sos.perms import block_of_each_day, shuffle_windows
@@ -180,6 +181,19 @@ def test_level_weights():
     assert losses.trapezoid_level_weights()[0] < 0.01
 
 
+# ---------------------------------------------------------------- data and statistics
+
+def test_holm_correction():
+    adjusted = metrics.holm([0.01, 0.04, 0.03])
+    assert np.allclose(adjusted, [0.03, 0.06, 0.06])
+
+
+def test_newey_west_equals_plain_standard_error_without_lags():
+    x = np.random.default_rng(0).standard_normal(500)
+    plain = np.std(x) / np.sqrt(len(x))
+    assert np.isclose(metrics.newey_west_standard_error(x, lags=0), plain)
+
+
 # ---------------------------------------------------------------- checks asked before tuning
 
 def test_static_mlp_ignores_the_window():
@@ -188,3 +202,60 @@ def test_static_mlp_ignores_the_window():
     model = make_model("static", 0, 15, "dist")
     with torch.no_grad():
         assert torch.equal(model(windows, statics), model(torch.randn_like(windows), statics))
+
+
+# ---------------------------------------------------------------- rank IC (mean target)
+
+def test_rank_ic_is_one_for_a_perfect_ranking_and_minus_one_for_the_reverse():
+    rng = np.random.default_rng(0)
+    realised = rng.normal(size=300)
+    months = np.repeat([1, 2, 3], 100)
+    assert np.allclose(metrics.rank_ic_by_month(2 * realised + 1, realised, months), 1.0)
+    assert np.allclose(metrics.rank_ic_by_month(-realised, realised, months), -1.0)
+    # only the order matters, not the size of the forecasts
+    assert np.allclose(metrics.rank_ic_by_month(0.001 * realised ** 3, realised, months), 1.0)
+
+
+def test_rank_ic_matches_scipy_spearman_with_ties():
+    from scipy.stats import spearmanr
+    rng = np.random.default_rng(1)
+    realised = rng.normal(size=200)
+    forecast = np.round(realised + rng.normal(size=200), 0)      # many tied forecasts
+    months = np.repeat([1, 2], 100)
+    ic = metrics.rank_ic_by_month(forecast, realised, months)
+    for month, rows in [(1, slice(0, 100)), (2, slice(100, 200))]:
+        assert np.isclose(ic[month], spearmanr(forecast[rows], realised[rows])[0])
+
+
+def test_constant_forecast_has_undefined_ic_not_zero():
+    rng = np.random.default_rng(2)
+    realised = rng.normal(size=300)
+    months = np.repeat([1, 2, 3], 100)
+    ic = metrics.rank_ic_by_month(np.zeros(300), realised, months)
+    assert ic.isna().all()
+    summary = metrics.summarise_rank_ic(ic)
+    assert summary["months"] == 0 and summary["months_undefined"] == 3
+    assert np.isnan(summary["mean_ic"])
+
+
+def test_rank_ic_refuses_missing_values():
+    with pytest.raises(ValueError):
+        metrics.rank_ic_by_month(np.array([0.1, np.nan, 0.3]), np.array([1.0, 2.0, 3.0]),
+                                 np.array([1, 1, 1]))
+
+
+def test_rank_ic_summary():
+    ic = pd.Series([0.1, 0.0, 0.2, -0.1, 0.3])
+    summary = metrics.summarise_rank_ic(ic, bootstrap=False)
+    assert np.isclose(summary["mean_ic"], 0.1)
+    assert np.isclose(summary["icir"], 0.1 / ic.std(ddof=1))
+    assert np.isclose(summary["share_positive"], 3 / 5)
+
+
+def test_paired_ic_difference_uses_months_where_both_are_defined():
+    restricted = pd.Series({1: 0.01, 2: 0.02, 3: np.nan, 4: 0.00})
+    richer = pd.Series({1: 0.05, 2: 0.03, 3: 0.10, 4: 0.04})
+    result = metrics.compare_rank_ic(restricted, richer, bootstrap=False)
+    assert result["months"] == 3                       # month 3 is left out
+    assert np.isclose(result["mean_difference"], (0.04 + 0.01 + 0.04) / 3)
+    assert result["share_positive"] == 1.0
