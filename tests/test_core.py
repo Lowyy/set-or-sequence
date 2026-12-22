@@ -4,8 +4,12 @@ Run with:  python -m pytest tests
 """
 
 import numpy as np
+import pytest
 import torch
 
+from sos import losses
+from sos.models import (QUANTILE_LEVELS, count_parameters, make_model,
+                        raw_output_to_quantiles)
 from sos.perms import block_of_each_day, shuffle_windows
 
 
@@ -49,3 +53,138 @@ def test_version_b_keeps_each_day_in_its_block():
 def test_version_a_is_unchanged():
     windows = make_numbered_windows()
     assert torch.equal(shuffle_windows(windows, "A"), windows)
+
+
+# ---------------------------------------------------------------- the networks
+
+def random_inputs(batch=16, days=63, missing_share=0.1, seed=0):
+    g = torch.Generator().manual_seed(seed)
+    windows = torch.randn(batch, days, 3, generator=g)
+    valid = (torch.rand(batch, days, generator=g) > missing_share).float()
+    windows[:, :, 2] = valid
+    windows[:, :, 0] = windows[:, :, 0] * valid    # missing returns are stored as 0
+    statics = torch.randn(batch, 2, generator=g)
+    return windows, statics
+
+
+def test_deepsets_ignores_the_order_of_days():
+    model = make_model("deepsets", 32, 2, "dist").eval()
+    windows, statics = random_inputs()
+    shuffled = shuffle_windows(windows, "D", np.random.default_rng(3))
+    with torch.no_grad():
+        assert torch.allclose(model(windows, statics), model(shuffled, statics), atol=1e-5)
+
+
+def test_deepsets_ignores_missing_days():
+    model = make_model("deepsets", 32, 2, "mean").eval()
+    windows, statics = random_inputs()
+    changed = windows.clone()
+    missing = changed[:, :, 2] == 0
+    changed[:, :, 0][missing] = 99.0     # absurd values on missing days
+    changed[:, :, 1][missing] = -99.0
+    with torch.no_grad():
+        assert torch.allclose(model(windows, statics), model(changed, statics), atol=1e-6)
+
+
+def test_lstm_sees_the_order_of_days():
+    model = make_model("lstm", 32, 2, "dist").eval()
+    windows, statics = random_inputs()
+    shuffled = shuffle_windows(windows, "D", np.random.default_rng(3))
+    with torch.no_grad():
+        assert not torch.allclose(model(windows, statics), model(shuffled, statics))
+
+
+def test_quantiles_never_cross():
+    raw = 5 * torch.randn(1000, 11)
+    q = raw_output_to_quantiles(raw)
+    assert (q[:, 1:] >= q[:, :-1]).all()
+
+
+def test_head_starts_at_the_training_quantiles():
+    model = make_model("lstm", 32, 2, "dist")
+    target = np.array([-3, -2.2, -1.7, -1.2, -0.6, 0.0, 0.6, 1.2, 1.7, 2.2, 3.0])
+    model.head.start_from_data(target)
+    with torch.no_grad():
+        model.head.output_layer.weight.zero_()   # so the output is the bias alone
+        windows, statics = random_inputs(batch=4)
+        q = model(windows, statics)
+    assert torch.allclose(q, torch.tensor(target, dtype=torch.float32).expand(4, 11), atol=1e-4)
+
+
+def test_forget_gate_bias_is_one():
+    model = make_model("lstm", 32, 2, "dist")
+    H = 32
+    total_bias = model.lstm.bias_ih_l0 + model.lstm.bias_hh_l0
+    assert torch.all(total_bias[H:2 * H] == 1.0)
+    assert torch.all(total_bias[:H] == 0.0)
+
+
+@pytest.mark.parametrize("size", [32, 64])
+@pytest.mark.parametrize("target", ["dist", "mean"])
+def test_deepsets_has_about_as_many_parameters_as_the_lstm(size, target):
+    lstm = count_parameters(make_model("lstm", size, 2, target))
+    deepsets = count_parameters(make_model("deepsets", size, 2, target))
+    assert abs(deepsets - lstm) / lstm < 0.05
+
+
+def test_same_seed_gives_same_starting_weights():
+    a = make_model("lstm", 32, 2, "dist", seed=7)
+    b = make_model("lstm", 32, 2, "dist", seed=7)
+    for pa, pb in zip(a.parameters(), b.parameters()):
+        assert torch.equal(pa, pb)
+
+
+# ---------------------------------------------------------------- losses
+
+def test_pinball_hand_example():
+    # forecast 0 at every level, one outcome of -1% on one valid day, divisor 1
+    q = torch.zeros(1, 11)
+    y = torch.tensor([[-0.01]])
+    valid = torch.tensor([[True]])
+    per_level = losses.pinball_loss_per_level(q, y, valid, torch.ones(1))
+    # outcome below the forecast: loss = (1 - tau) * 0.01
+    expected = torch.tensor([(1 - t) * 0.01 for t in QUANTILE_LEVELS])
+    assert torch.allclose(per_level[0], expected)
+
+
+def test_loss_is_divided_by_volatility_exactly_once():
+    g = torch.Generator().manual_seed(0)
+    q = torch.randn(32, 11, generator=g).sort(dim=1).values * 0.02
+    y = torch.randn(32, 23, generator=g) * 0.02
+    valid = torch.rand(32, 23, generator=g) > 0.1
+    sigma = torch.rand(32, generator=g) * 0.03 + 0.005
+    # dividing inside the loss ...
+    divided = losses.pinball_loss(q, y, valid, sigma)
+    # ... must equal the loss on standardised returns with no further division
+    standardised = losses.pinball_loss(q / sigma[:, None], y / sigma[:, None], valid,
+                                       torch.ones(32))
+    assert torch.allclose(divided, standardised, atol=1e-6)
+
+
+def test_missing_target_days_are_ignored():
+    q = torch.zeros(1, 11)
+    y_with_nan = torch.tensor([[0.01, float("nan"), -0.02]])
+    valid = torch.tensor([[True, False, True]])
+    y_two_days = torch.tensor([[0.01, -0.02]])
+    valid_two = torch.tensor([[True, True]])
+    a = losses.pinball_loss(q, y_with_nan, valid, torch.ones(1))
+    b = losses.pinball_loss(q, y_two_days, valid_two, torch.ones(1))
+    assert torch.isfinite(a).all()
+    assert torch.allclose(a, b)
+
+
+def test_level_weights():
+    for w in [losses.equal_level_weights(), losses.trapezoid_level_weights()]:
+        assert torch.isclose(w.sum(), torch.tensor(1.0))
+        assert torch.allclose(w, w.flip(0))        # symmetric around the median
+    assert losses.trapezoid_level_weights()[0] < 0.01
+
+
+# ---------------------------------------------------------------- checks asked before tuning
+
+def test_static_mlp_ignores_the_window():
+    windows, statics = random_inputs()
+    statics = torch.randn(16, 15)
+    model = make_model("static", 0, 15, "dist")
+    with torch.no_grad():
+        assert torch.equal(model(windows, statics), model(torch.randn_like(windows), statics))
