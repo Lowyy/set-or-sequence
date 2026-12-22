@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 import torch
 
-from sos import losses, metrics
+from sos import features, losses, metrics
 from sos.models import (QUANTILE_LEVELS, count_parameters, make_model,
                         raw_output_to_quantiles)
 from sos.perms import block_of_each_day, shuffle_windows
@@ -183,6 +183,22 @@ def test_level_weights():
 
 # ---------------------------------------------------------------- data and statistics
 
+def test_target_year_is_the_month_after_the_forecast():
+    # forecast made at the end of Nov 1990 -> target Dec 1990 (outside 1991-1995)
+    # end of Dec 1990 -> Jan 1991 (inside), end of Nov 1995 -> Dec 1995 (inside),
+    # end of Dec 1995 -> Jan 1996 (outside)
+    dates = ["1990-11-30", "1990-12-31", "1995-11-30", "1995-12-29"]
+    meta = pd.DataFrame({"date": pd.to_datetime(dates)})
+    assert features.rows_between(meta, 1991, 1995).tolist() == [1, 2]
+
+
+def test_equal_number_of_rows_per_month():
+    meta = pd.DataFrame({"month": np.repeat([0, 1, 2], [50, 80, 30])})
+    rows = features.sample_equal_per_month(meta, np.arange(160), total=60)
+    counts = np.bincount(meta["month"].to_numpy()[rows])
+    assert counts.tolist() == [20, 20, 20]
+
+
 def test_holm_correction():
     adjusted = metrics.holm([0.01, 0.04, 0.03])
     assert np.allclose(adjusted, [0.03, 0.06, 0.06])
@@ -196,12 +212,172 @@ def test_newey_west_equals_plain_standard_error_without_lags():
 
 # ---------------------------------------------------------------- checks asked before tuning
 
+def small_panel(world="iid", n_stocks=60, n_months=12, seed=0):
+    from sos.sim import simulate_panel
+    return simulate_panel(world, n_stocks=n_stocks, n_months=n_months, seed=seed)
+
+
+def test_s21_never_sees_the_42_older_days():
+    """Change the 42 oldest days of every window: nothing the 21-day model reads may move."""
+    panel = small_panel()
+    rows = np.arange(len(panel["meta"]))
+    scales = features.fit_scales(panel, rows)
+    before = features.prepare(panel, rows, scales, window_length=21)
+
+    changed = dict(panel)
+    X = np.array(panel["X"])
+    X[:, :42] = 5 * X[:, :42] + 0.01                  # very different older days
+    X[::7, 3] = np.nan                                # and some missing older days
+    changed["X"] = X
+    market = np.array(panel["mkt_win"])
+    market[:, :42] = -market[:, :42]
+    changed["mkt_win"] = market
+    changed_scales = features.fit_scales(changed, rows)
+    after = features.prepare(changed, rows, changed_scales, window_length=21)
+
+    # the scaling numbers of the 21-day model only use the last 21 days
+    assert changed_scales.vol_floor[21] == scales.vol_floor[21]
+    assert changed_scales.log_vol_mean[21] == scales.log_vol_mean[21]
+    assert changed_scales.zero_share_mean[21] == scales.zero_share_mean[21]
+    # (the market scale is one constant for all models; here we flipped signs, so it is
+    # unchanged, but in general it is a training-sample number, not a per-window input)
+    for key in ["windows", "statics", "out_scale", "mean_scale"]:
+        assert torch.equal(before[key], after[key]), key
+
+    # and so the forecasts are identical
+    model = make_model("deepsets", 32, before["statics"].shape[1], "dist", seed=1)
+    with torch.no_grad():
+        assert torch.equal(model(before["windows"], before["statics"]),
+                           model(after["windows"], after["statics"]))
+
+
+def test_s21_is_scored_with_the_63_day_divisor():
+    panel = small_panel()
+    rows = np.arange(len(panel["meta"]))
+    scales = features.fit_scales(panel, rows)
+    short = features.prepare(panel, rows, scales, window_length=21)
+    full = features.prepare(panel, rows, scales, window_length=63)
+    assert torch.equal(short["loss_divisor"], full["loss_divisor"])
+    assert not torch.equal(short["out_scale"], full["out_scale"])
+
+
+def test_raw_pinball_is_the_scaled_one_times_the_divisor():
+    from sos import train
+    panel = small_panel()
+    rows = np.arange(len(panel["meta"]))
+    data = features.prepare(panel, rows, features.fit_scales(panel, rows))
+    forecasts = np.sort(np.random.default_rng(0).normal(0, 0.02, (len(rows), 11)), axis=1)
+    scaled = train.score(forecasts, data, "dist")
+    raw = train.score(forecasts, data, "dist", divide_by_volatility=False)
+    assert np.allclose(raw, scaled * data["loss_divisor"].numpy(), rtol=1e-5)
+
+
+def test_missing_day_is_all_zero_and_counted():
+    panel = small_panel()
+    X = np.array(panel["X"])
+    X[0, 50] = np.nan
+    X[0, 10] = np.nan
+    panel = dict(panel, X=X)
+    rows = np.arange(len(panel["meta"]))
+    data = features.prepare(panel, rows, features.fit_scales(panel, rows))
+    assert torch.equal(data["windows"][0, 50], torch.zeros(3))   # stock, market, flag
+    assert data["statics"][0, 3] == 2                            # number of missing days
+    assert data["statics"][1, 3] == 0
+
+
+def test_lstm_d_and_deepsets_see_the_same_days():
+    """After removing the missing days, a shuffled window holds exactly the same day-rows
+    that DeepSets pools; the missing days are identical (0, 0, 0) rows, so the only thing
+    they tell either model is how many there are (also given as a static)."""
+    panel = small_panel()
+    X = np.array(panel["X"])
+    X[0, [5, 40, 61]] = np.nan
+    panel = dict(panel, X=X)
+    rows = np.arange(len(panel["meta"]))
+    window = features.prepare(panel, rows, features.fit_scales(panel, rows))["windows"][:1]
+    shuffled = shuffle_windows(window, "D", np.random.default_rng(3))
+    valid_rows = lambda w: w[0][w[0, :, 2] > 0.5]
+    sort_rows = lambda r: r[torch.argsort(r[:, 0])]
+    assert torch.equal(sort_rows(valid_rows(window)), sort_rows(valid_rows(shuffled)))
+    missing = shuffled[0][shuffled[0, :, 2] < 0.5]
+    assert missing.shape[0] == 3 and torch.all(missing == 0)
+
+
+def test_zero_return_share():
+    returns = np.array([[0.0, 0.01, np.nan, 0.0], [0.01, 0.02, 0.03, -0.01]])
+    assert np.allclose(features.zero_return_share(returns), [2 / 3, 0.0])
+
+
+def test_validation_shuffle_is_the_same_every_time():
+    from sos import train
+    panel = small_panel()
+    rows = np.arange(len(panel["meta"]))
+    data = features.prepare(panel, rows, features.fit_scales(panel, rows))
+    n_static = data["statics"].shape[1]
+    first = make_model("lstm", 32, n_static, "dist", seed=1)
+    second = make_model("lstm", 32, n_static, "dist", seed=2)
+    for version in ["B", "D"]:
+        a = train.validation_loss(first, data, version, "dist")
+        train.validation_loss(second, data, version, "dist")      # another candidate in between
+        b = train.validation_loss(first, data, version, "dist")
+        assert a == b
+    # and the shuffle itself does not depend on the model: the same seed gives the same order
+    from sos.perms import make_shuffle_order
+    seed = train.VALIDATION_SHUFFLE_SEED
+    assert torch.equal(make_shuffle_order(100, 63, "D", np.random.default_rng(seed)),
+                       make_shuffle_order(100, 63, "D", np.random.default_rng(seed)))
+
+
+def test_mean_forecast_uses_one_common_scale():
+    from sos import train
+    panel = small_panel()
+    rows = np.arange(len(panel["meta"]))
+    scales = features.fit_scales(panel, rows)
+    data = features.prepare(panel, rows, scales)
+    assert torch.all(data["mean_scale"] == data["mean_scale"][0])
+    assert np.isclose(scales.mean_scale, panel["meta"]["y_month_xs"].std(ddof=0))
+    output = torch.ones(len(rows))
+    forecast = train.forecasts_in_returns(output, data, "mean")
+    assert torch.allclose(forecast, torch.full_like(forecast, scales.mean_scale))
+    # and the target is the raw relative return (no winsorising)
+    assert np.allclose(data["relative_return"].numpy(),
+                       panel["meta"]["y_month_xs"].to_numpy(), atol=1e-7)
+
+
 def test_static_mlp_ignores_the_window():
     windows, statics = random_inputs()
     statics = torch.randn(16, 15)
     model = make_model("static", 0, 15, "dist")
     with torch.no_grad():
         assert torch.equal(model(windows, statics), model(torch.randn_like(windows), statics))
+
+
+def test_independent_world_has_no_order():
+    """In the 'iid' world, neither the stock's own returns nor the market returns depend on
+    the past: no autocorrelation in returns or in squared returns (volatility clustering),
+    and the same average size of move at every position of the window."""
+    from sos.sim import DAYS_PER_MONTH, simulate_own_returns
+    rng = np.random.default_rng(0)
+    n_stocks, n_days = 400, 2000
+    stock_vol = np.exp(np.log(0.02) + 0.35 * rng.standard_normal(n_stocks))
+    own = simulate_own_returns("iid", n_stocks, n_days, stock_vol, rng) / stock_vol
+
+    def lag_one_correlation(x):
+        x = x - x.mean(axis=0)
+        return float((x[1:] * x[:-1]).sum() / (x ** 2).sum())
+
+    assert abs(lag_one_correlation(own)) < 0.01
+    assert abs(lag_one_correlation(own ** 2)) < 0.01
+    # the average squared move is the same at every day of the month
+    by_day = (own[:n_days // DAYS_PER_MONTH * DAYS_PER_MONTH] ** 2).reshape(
+        -1, DAYS_PER_MONTH, n_stocks).mean(axis=(0, 2))
+    assert by_day.max() / by_day.min() < 1.15
+
+    # the market of the simulated panel: also no autocorrelation in level or square
+    panel = small_panel(n_stocks=5, n_months=600)
+    market = panel["mkt_win"][:, -DAYS_PER_MONTH:].reshape(-1, 1) / 0.01
+    assert abs(lag_one_correlation(market)) < 0.03
+    assert abs(lag_one_correlation(market ** 2)) < 0.03
 
 
 # ---------------------------------------------------------------- rank IC (mean target)

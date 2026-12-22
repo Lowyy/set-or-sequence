@@ -43,7 +43,6 @@ src/sos/          package
   backtests.py    VaR backtests and portfolios
   sim.py          simulated panels
 notebooks/        one notebook per stage, run in order
-data/sim/         simulated panels (public)
 wrds/             description of the CRSP extract
 ```
 
