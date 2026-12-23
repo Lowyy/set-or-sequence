@@ -354,6 +354,29 @@ def test_static_mlp_ignores_the_window():
         assert torch.equal(model(windows, statics), model(torch.randn_like(windows), statics))
 
 
+def test_sorted_benchmark_ignores_the_order_of_days_even_with_ties():
+    """The sorted benchmarks must see only the set of days. Many stock returns are tied
+    (zero-return days), and the market returns of tied days must not give their order away."""
+    from sos.benchmarks import flat_features, sort_days_by_stock_return
+    rng = np.random.default_rng(0)
+    n, days = 16, 63
+    stock = rng.choice([-0.5, 0.0, 0.0, 0.0, 0.5, 1.0], size=(n, days))  # lots of ties
+    market = rng.normal(size=(n, days))
+    valid = np.ones((n, days))
+    valid[:, 5] = 0                                    # one missing day: (0, 0, 0)
+    stock[:, 5], market[:, 5] = 0.0, 0.0
+    windows = torch.tensor(np.stack([stock, market, valid], axis=2), dtype=torch.float32)
+
+    shuffled = shuffle_windows(windows, "D", np.random.default_rng(1))
+    assert not torch.equal(shuffled, windows)
+    assert torch.equal(sort_days_by_stock_return(shuffled), sort_days_by_stock_return(windows))
+
+    data = {"windows": windows, "statics": torch.zeros(n, 15)}
+    data_shuffled = {"windows": shuffled, "statics": torch.zeros(n, 15)}
+    assert np.array_equal(flat_features(data, sorted_days=True),
+                          flat_features(data_shuffled, sorted_days=True))
+
+
 def test_independent_world_has_no_order():
     """In the 'iid' world, neither the stock's own returns nor the market returns depend on
     the past: no autocorrelation in returns or in squared returns (volatility clustering),

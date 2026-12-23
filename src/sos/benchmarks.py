@@ -121,10 +121,16 @@ def sort_days_by_stock_return(windows):
     """Sort the days of each window from lowest to highest stock return.
 
     The whole day (stock, market, valid) moves together. Missing days (valid = 0) are put at
-    the start so that the valid days always fill the same positions from the end."""
-    stock = windows[:, :, 0].clone()
-    stock[windows[:, :, 2] < 0.5] = -1e9      # missing days first
-    order = np.argsort(stock.numpy(), axis=1, kind="stable")
+    the start so that the valid days always fill the same positions from the end.
+
+    Ties: many days have exactly the same stock return (zero, most often). If tied days kept
+    their date order, their market returns would still show which day came first. So tied
+    days are sorted by their market return too. Two days that tie on both are identical, so
+    the result depends only on the set of days, never on the order they came in."""
+    stock = windows[:, :, 0].numpy().copy()
+    market = windows[:, :, 1].numpy()
+    stock[windows[:, :, 2].numpy() < 0.5] = -1e9      # missing days first
+    order = np.lexsort((market, stock), axis=1)        # by stock return, then market return
     order = torch.from_numpy(order).unsqueeze(2).repeat(1, 1, windows.shape[2])
     return torch.gather(windows, 1, order)
 
