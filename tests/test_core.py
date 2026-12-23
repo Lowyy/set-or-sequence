@@ -354,6 +354,22 @@ def test_static_mlp_ignores_the_window():
         assert torch.equal(model(windows, statics), model(torch.randn_like(windows), statics))
 
 
+def test_each_version_keeps_its_own_number_of_epochs():
+    from sos.experiments import choose_settings
+    rows = []
+    for size in [32, 64]:
+        for lr in [3e-4, 1e-3]:
+            for version, epoch in zip(["A", "B", "D", "S"], [9, 6, 4, 12]):
+                loss = 1.0 + (0.01 if size == 64 else 0) + (0.001 if lr == 3e-4 else 0)
+                rows.append({"target": "dist", "version": version, "size": size,
+                             "learning_rate": lr, "val_loss": loss, "best_epoch": epoch})
+    rows.append({"target": "dist", "version": "M", "size": 0, "learning_rate": 1e-3,
+                 "val_loss": 0.5, "best_epoch": 3})       # the static MLP must be ignored
+    chosen = choose_settings(pd.DataFrame(rows), "dist")
+    assert chosen["size"] == 32 and chosen["lstm_learning_rate"] == 1e-3
+    assert chosen["epochs"] == {"A": 9, "B": 6, "D": 4, "S": 12}
+
+
 def test_sorted_benchmark_ignores_the_order_of_days_even_with_ties():
     """The sorted benchmarks must see only the set of days. Many stock returns are tied
     (zero-return days), and the market returns of tied days must not give their order away."""
