@@ -9,9 +9,11 @@ import pytest
 import torch
 
 from sos import features, losses, metrics
+from sos.config import Config
 from sos.models import (QUANTILE_LEVELS, count_parameters, make_model,
                         raw_output_to_quantiles)
 from sos.perms import block_of_each_day, shuffle_windows
+from sos.windows import build_panel, load_panel
 
 
 def make_numbered_windows(batch=8, days=63):
@@ -435,3 +437,82 @@ def test_paired_ic_difference_uses_months_where_both_are_defined():
     assert result["months"] == 3                       # month 3 is left out
     assert np.isclose(result["mean_difference"], (0.04 + 0.01 + 0.04) / 3)
     assert result["share_positive"] == 1.0
+
+
+# ---------------------------------------------------------------- building the panel
+
+FAKE_DAYS = pd.bdate_range("2020-01-01", "2020-06-30").to_numpy().astype("datetime64[D]")
+
+
+def make_fake_cache(folder, ret, rng):
+    """A tiny data cache for build_panel: 20 stocks on the business days of Jan-Jun 2020,
+    every stock eligible at every month-end. ret: (days, 20) daily returns, NaN = missing.
+    Returns the Config and the universe table (written by the caller, in any order)."""
+    permnos = np.arange(10001, 10021)
+    daily = folder / "daily"
+    daily.mkdir(exist_ok=True)
+    np.save(daily / "days.npy", FAKE_DAYS)
+    np.save(daily / "permnos.npy", permnos)
+    np.save(daily / "ret.npy", ret.astype(np.float32))
+    np.save(daily / "mkt.npy", rng.normal(0, 0.01, len(FAKE_DAYS)).astype(np.float32))
+    np.save(daily / "rf.npy", np.zeros(len(FAKE_DAYS), dtype=np.float32))
+    pd.DataFrame({"stock": [0], "day": [0], "ret_present": [True]}).to_parquet(
+        daily / "delist.parquet")
+    pd.DataFrame({"day": [0]}).to_parquet(daily / "month_end.parquet")
+
+    dates = pd.Series(FAKE_DAYS.astype("datetime64[ns]"))
+    month_ends = dates.groupby(dates.dt.to_period("M")).idxmax()
+    caps = rng.uniform(1e8, 1e9, 20)
+    universe = pd.concat([
+        pd.DataFrame({"day": t, "stock": np.arange(20), "permno": permnos, "prc": 20.0,
+                      "cap": caps, "exch": "N", "eligible": True})
+        for t in month_ends
+    ])
+    cfg = Config(crsp_daily=None, ff_daily=None, cache=folder, sources={})
+    return cfg, universe
+
+
+def test_size_percentile_does_not_use_next_month(tmp_path):
+    """Stock 0 has no return at all in April, so it is dropped from the March month-end
+    (no target). That is a future outcome: it must not change the size percentile of the
+    other stocks at the end of March, which is known before April starts."""
+    rng = np.random.default_rng(0)
+    ret = rng.normal(0, 0.02, (len(FAKE_DAYS), 20))
+    april = (FAKE_DAYS >= np.datetime64("2020-04-01")) & (FAKE_DAYS <= np.datetime64("2020-04-30"))
+    ret_gap = ret.copy()
+    ret_gap[april, 0] = np.nan
+
+    size_at_march_end = []
+    for returns, folder in [(ret, tmp_path / "full"), (ret_gap, tmp_path / "gap")]:
+        folder.mkdir()
+        cfg, universe = make_fake_cache(folder, returns, np.random.default_rng(1))
+        universe.to_parquet(folder / "universe.parquet")
+        build_panel(cfg, first_month="2020-01")
+        meta = load_panel(cfg)["meta"]
+        march = meta[pd.to_datetime(meta["date"]).dt.month == 3]
+        size_at_march_end.append(march.set_index("permno")["size_pct"])
+
+    with_stock_0, without_stock_0 = size_at_march_end
+    assert 10001 in with_stock_0.index and 10001 not in without_stock_0.index
+    pd.testing.assert_series_equal(with_stock_0.drop(10001), without_stock_0)
+
+
+def test_panel_does_not_depend_on_the_order_of_the_universe(tmp_path):
+    """The database can return the universe in any order. The panel must stay the same."""
+    rng = np.random.default_rng(0)
+    cfg, universe = make_fake_cache(tmp_path, rng.normal(0, 0.02, (len(FAKE_DAYS), 20)), rng)
+
+    panels = []
+    for seed in [1, 2]:
+        universe.sample(frac=1, random_state=seed).to_parquet(tmp_path / "universe.parquet")
+        build_panel(cfg, first_month="2020-01")
+        panel = load_panel(cfg)
+        panels.append((panel["meta"], np.array(panel["X"]), np.array(panel["Y_next"])))
+        del panel    # closes the files, so the second build can write them again
+
+    (meta_1, X_1, Y_1), (meta_2, X_2, Y_2) = panels
+    assert len(meta_1) > 0
+    pd.testing.assert_frame_equal(meta_1, meta_2)
+    assert np.array_equal(X_1, X_2)
+    assert np.array_equal(Y_1, Y_2, equal_nan=True)
+

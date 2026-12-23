@@ -30,6 +30,16 @@ from .data import load_daily
 MAX_NEXT = 23  # most trading days a calendar month can have
 
 
+def size_percentile(market_cap, window_ok):
+    """Percentile rank (0 to 1] of log market value among the stocks with window_ok = True.
+
+    Only information known at the month-end goes in: the market values that day and whether
+    each stock's past window qualifies. NaN for the stocks that are not ranked."""
+    out = np.full(len(market_cap), np.nan)
+    out[window_ok] = pd.Series(np.log(market_cap[window_ok])).rank(pct=True).to_numpy()
+    return out
+
+
 def build_panel(cfg: Config, window: int = 63, min_valid: int = 60,
                 first_month: str = "1973-01") -> dict:
     daily = load_daily(cfg)
@@ -53,7 +63,9 @@ def build_panel(cfg: Config, window: int = 63, min_valid: int = 60,
                   no_next_return=0, kept=0)
     for m, t in enumerate(me_days):
         tn = next_me[t]
-        rows = u[u["day"] == t]
+        # Sort by stock: the database returns rows in a different order at each build, and the
+        # training sample is drawn by row position, so the order has to be fixed.
+        rows = u[u["day"] == t].sort_values("permno")
         s = rows["stock"].to_numpy()
         counts["eligible"] += len(s)
 
@@ -71,6 +83,12 @@ def build_panel(cfg: Config, window: int = 63, min_valid: int = 60,
             zero_vol = ~short & ~(np.nanstd(xw, axis=1) > 0)
         no_next = n_next == 0
         keep = ~short & ~zero_vol & ~bad_dl & ~no_next
+
+        # Size percentile among the stocks whose past window qualifies. It is computed before
+        # the two filters on next month (delisting without a return, no return at all): those
+        # are future outcomes, and another stock's future must not move this stock's feature.
+        window_ok = ~short & ~zero_vol
+        size_pct = size_percentile(rows["cap"].to_numpy(), window_ok)
         counts["short_window"] += int(short.sum())
         counts["zero_vol"] += int(zero_vol.sum())
         counts["delist_no_return"] += int((bad_dl & ~short & ~zero_vol).sum())
@@ -83,7 +101,6 @@ def build_panel(cfg: Config, window: int = 63, min_valid: int = 60,
 
         sigma = np.nanstd(xw, axis=1, ddof=1)
         y_month = np.nanprod(1 + yn, axis=1) - 1
-        logcap = np.log(r["cap"].to_numpy())
         metas.append(pd.DataFrame({
             "month": m,
             "date": days[t],
@@ -93,7 +110,7 @@ def build_panel(cfg: Config, window: int = 63, min_valid: int = 60,
             "cap": r["cap"].to_numpy(),
             "prc": r["prc"].to_numpy(),
             "exch": r["exch"].to_numpy(),
-            "size_pct": pd.Series(logcap).rank(pct=True).to_numpy(),
+            "size_pct": size_pct[keep],
             "log_prc": np.log(r["prc"].to_numpy()),
             "sigma_win": sigma.astype(np.float32),
             "n_valid": n_valid[keep],
