@@ -555,3 +555,56 @@ def test_panel_does_not_depend_on_the_order_of_the_universe(tmp_path):
     assert np.array_equal(X_1, X_2)
     assert np.array_equal(Y_1, Y_2, equal_nan=True)
 
+
+# ---------------------------------------------------------------- walk-forward
+
+def test_training_labels_must_be_known_at_the_first_forecast_date():
+    from sos.walkforward import check_labels_are_known
+    meta = pd.DataFrame({"date": pd.to_datetime(["1995-10-31", "1995-11-30", "1995-12-29",
+                                                 "1996-01-31"])})
+    # targets November and December 1995, first forecast at the end of December 1995: fine
+    check_labels_are_known(meta, np.array([0, 1]), np.array([2, 3]))
+    # a training row whose target is January 1996 is not known yet at the end of December
+    with pytest.raises(ValueError):
+        check_labels_are_known(meta, np.array([0, 1, 2]), np.array([2, 3]))
+
+
+def test_block_training_window_stops_before_the_block():
+    from sos.walkforward import FROZEN, block_sample
+    dates = pd.date_range("1990-01-31", "1999-12-31", freq="ME")
+    meta = pd.DataFrame({"date": np.repeat(dates, 5),
+                         "month": np.repeat(np.arange(len(dates)), 5)})
+    candidates, sample = block_sample(meta, FROZEN, 1996)
+    target_year = (meta["date"] + pd.offsets.MonthBegin(1)).dt.year.to_numpy()
+    assert target_year[candidates].max() == 1995
+    assert set(sample) <= set(candidates)
+
+
+def test_walkforward_folder_refuses_other_settings_or_data(tmp_path):
+    from sos import walkforward
+    rng = np.random.default_rng(0)
+    cfg, universe = make_fake_cache(tmp_path, rng.normal(0, 0.02, (len(FAKE_DAYS), 20)), rng)
+    universe.to_parquet(tmp_path / "universe.parquet")
+    build_panel(cfg, first_month="2020-01")
+    panel = load_panel(cfg)
+
+    settings = walkforward.dry_run_settings()
+    walkforward.open_run_folder(cfg, panel, "check", settings)
+    walkforward.open_run_folder(cfg, panel, "check", settings)    # same settings: accepted
+    other = walkforward.dry_run_settings()
+    other["seeds"] = [1]
+    with pytest.raises(SystemExit):
+        walkforward.open_run_folder(cfg, panel, "check", other)
+    del panel
+
+    # another data build (different returns) must be refused too
+    make_fake_cache(tmp_path, rng.normal(0, 0.02, (len(FAKE_DAYS), 20)), rng)
+    build_panel(cfg, first_month="2020-01")
+    with pytest.raises(SystemExit):
+        walkforward.open_run_folder(cfg, load_panel(cfg), "check", settings)
+
+
+def test_frozen_settings_list_what_is_still_undecided():
+    from sos.walkforward import dry_run_settings, undecided
+    assert undecided({"a": 1, "b": [2, None], "c": {"d": None}}) == ["/b/1", "/c/d"]
+    assert undecided(dry_run_settings()) == []
