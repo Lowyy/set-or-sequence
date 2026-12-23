@@ -62,7 +62,7 @@ from .windows import load_panel
 # Chosen on the validation years (1991-1995) and fixed before the test is read. The test
 # refuses to run while FROZEN_ON is None.
 
-FROZEN_ON = None
+FROZEN_ON = "2026-12-23"
 
 FROZEN = {
     "first_training_year": 1973,
