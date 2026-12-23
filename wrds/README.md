@@ -2,7 +2,7 @@
 
 Source: WRDS, CRSP daily stock file in the CIZ format (the "v2" daily security file), all securities, downloaded as CSV and converted to parquet.
 
-Period: 1970-01-02 to 2000-12-29 (on hand); 2001-01-02 to 2025-12-31 (to add).
+Period: 1970-01-02 to 2025-12-31, from two downloads: one for 1970 to 2000 and one for 1995 to 2025. They are identical on the years they share. `src/sos/join_crsp.py` joins them, using the second one only from 2001.
 
 Columns used:
 

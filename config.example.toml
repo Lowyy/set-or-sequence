@@ -2,7 +2,8 @@
 # config.local.toml is ignored by git: CRSP is licensed and cannot be published.
 
 [paths]
-# CRSP daily stock file, CIZ format, one row per PERMNO and day. Needed columns:
+# CRSP daily stock file, CIZ format, one row per PERMNO and day, 1970 to 2025 (if it came in two
+# downloads, join them first with python -m sos.join_crsp, see the README). Needed columns:
 # PERMNO, DlyCalDt, DlyRet, DlyPrc, DlyCap, DlyDelFlg, SecurityType, SecuritySubType,
 # ShareType, USIncFlg, PrimaryExch, TradingStatusFlg, ConditionalType,
 # DelActionType, DelReasonType.
