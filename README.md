@@ -94,4 +94,4 @@ wrds/             description of the CRSP extract
 
 ## Status
 
-Work in progress. Stages 01 to 05 run on the development years (1973-1995): simulation check, benchmarks and tuning. The walk-forward (06) is written and rehearsed inside 1991-1995; the test runs once the settings are frozen.
+The settings were frozen (tag `test-freeze`) and the test was run and scored once, in December 2026. Results are in `results/` and notebooks 06 to 08. The paper is being written.

@@ -1,6 +1,6 @@
 # Set or Sequence? — Method, data and implementation (draft)
 
-*Draft of sections 3–5 of the paper. Numbers marked [pending] are filled in once the runs are done.*
+*Draft of sections 3–5 of the paper.*
 
 ---
 
@@ -119,7 +119,7 @@ We also report:
 - idiosyncratic volatility (residual s.d. from a 21-day FF3 regression);
 - the static MLP.
 
-Each signal is turned into a return forecast by a pooled linear regression on the training sample. We also use a ridge regression on the flattened window and statics, chronological and sorted.
+Each signal is turned into a return forecast by a pooled linear regression on every training stock-month. We also use a ridge regression on the flattened window and statics, chronological and sorted, fitted on the training sample of the networks.
 
 Penalties are chosen on the validation years. All benchmarks are trained on the same targets as the networks.
 
@@ -135,7 +135,7 @@ The reported gain is $\bar\Delta / \bar\ell^{\,\text{restricted}}$, in percent.
 - Newey–West standard errors with 6 lags (3 and 12 as robustness).
 - 95% intervals from a moving-block bootstrap of 12-month blocks (2,000 draws).
 
-**Primary tests.** Six tests, with Holm's correction across all six. For each target:
+**Primary tests.** Six tests, with two-sided p-values and Holm's correction across all six. For each target:
 1. A against D;
 2. A against B;
 3. the best network against the best benchmark, both selected on the validation years, the static MLP counting as a benchmark: A against the static MLP (distribution) and A against the chronological ridge (mean). The comparison of A with the sorted linear quantile regression, the best benchmark that does not share our inputs, is reported outside the Holm family.
@@ -156,7 +156,8 @@ The reported gain is $\bar\Delta / \bar\ell^{\,\text{restricted}}$, in percent.
     - DeepSets − static MLP: the set of daily returns over the static summaries.
   - The IC is computed on the deployed forecasts: averaged over the two seeds and, for B and D, over the 16 permutations. Every model is scored on the same stock-months.
   - The rank IC is a secondary measure, fixed before the test read. Training, tuning and the six primary tests use the squared error only. The IC results are reported with unadjusted intervals and are not part of the Holm family.
-- Decile portfolios sorted on the forecast, equal- and value-weighted, with long–short alphas against FF5 plus momentum (Newey–West, 6 lags), turnover, and returns net of 10 bp one-way costs.
+- Decile portfolios sorted on the forecast, equal- and value-weighted (market value at the forecast date), with long–short alphas against FF5 plus momentum (Newey–West, 6 lags), turnover, and returns net of 10 bp one-way costs.
+- The same portfolios bought at the close of the first trading day of the target month (skip a day), against the bid-ask bounce: each stock's first return of the month is dropped, delisting returns are kept, and the factors leave out the first day too.
 
 **Distribution target, further measures.** Value-at-Risk at 1%, 2.5% and 5%, from the quantile forecasts:
 - hit rates, as the average of the monthly hit rates, with month-block bootstrap intervals for that same average;
@@ -164,6 +165,8 @@ The reported gain is $\bar\Delta / \bar\ell^{\,\text{restricted}}$, in percent.
 - interval width.
 
 These are descriptive and are not formal tests.
+
+**Added after the test read (descriptive).** The gains of every primary and secondary pair by five-year block, with the share of months in which the richer model has the lower loss, and the distribution gains without March 2020 and without the five months with the largest gains. They were not planned before the read and do not change the main results, which keep every month.
 
 ### 3.8 Simulation check
 
@@ -198,7 +201,7 @@ In the iid world, the mean contrast is zero. The distribution contrast is slight
 - **Splits, by the year of the target month.**
   - *Training:* 1973–1990, 378,042 stock-months. The networks use a sample of 149,855 stock-months, the same number from each of 215 months, so that every month counts equally, as in the evaluation.
   - *Validation:* 1991–1995, all 132,787 stock-months over 60 months.
-  - *Test:* 1996 onwards, read once after all choices are frozen.
+  - *Test:* 1996–2025, 763,048 stock-months over 360 months, run once from the frozen settings and read once (23 December 2026).
 
 ---
 
@@ -258,9 +261,10 @@ The learning-rate grid excludes $3\times10^{-3}$: in the simulation check, it ma
 | 32 | 6,635 | 6,608 (49) | 6,305 | 6,278 |
 | 64 | 20,587 | 20,455 (110) | 20,257 | 20,125 |
 
-**Computation.** Everything runs on a laptop CPU (12 cores), PyTorch 2.15. Permutations are drawn with NumPy, 20 times faster than with PyTorch on this machine. The 32 tuning fits took 3.2 hours in total (1 to 19 minutes each). The four static-MLP fits took under a minute together, and the benchmarks about 15 minutes.
+**Computation.** Everything runs on a laptop CPU (12 cores), PyTorch 2.15. Permutations are drawn with NumPy, 20 times faster than with PyTorch on this machine. The 32 tuning fits took 3.2 hours in total (1 to 19 minutes each). The four static-MLP fits took under a minute together, and the benchmarks about 15 minutes. The 132 network fits of the test took 3.7 hours, about 4 hours with the benchmarks.
 
 **Reproducibility.**
 - Every fit is written to a ledger with its settings, learning curve and checkpoint.
 - All random numbers come from fixed seeds.
-- Unit tests cover the permutations, the invariance of DeepSets, the losses, the S21 isolation, the missing-day handling, the fixed validation shuffles, the selection rule and the rank IC (ties, constant forecasts, paired differences).
+- Unit tests cover the permutations, the invariance of DeepSets, the losses, the S21 isolation, the missing-day handling, the fixed validation shuffles, the selection rule, the rank IC (ties, constant forecasts, paired differences), the timing of the walk-forward labels and windows, the run fingerprints, the VaR and portfolio calculations, and the alignment of the saved forecasts.
+- The aggregate tables of the test are in `results/`, so the paper's tables and figures can be rebuilt without CRSP (notebooks 06 to 08).

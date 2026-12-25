@@ -1,6 +1,6 @@
 # Research decision log
 
-Changes to the research design since the first plan, the alternatives that were tried or considered, and why each was kept or dropped. Choices that never changed are described in the paper's method section. Every entry here was decided before the test period (1996 onwards) was read.
+Changes to the research design since the first plan, the alternatives that were tried or considered, and why each was kept or dropped. Choices that never changed are described in the paper's method section. Every entry up to the freeze was decided before the test period (1996 onwards) was read; the last section lists what was done after the read.
 
 ## Data rules (29 Nov 2026)
 
@@ -91,3 +91,14 @@ Changes to the research design since the first plan, the alternatives that were 
 The settings of the test are frozen in `src/sos/walkforward.py` (`FROZEN`), and the test is run once from the tagged commit.
 
 Set aside for later, as diagnostics computed from the saved forecasts: VaR checks, rank IC, decile portfolios, and a skip-a-day robustness check for the deciles (holding from the second trading day).
+
+## After the test read (23-25 Dec 2026)
+
+The test was run once from the tagged commit (23 Dec, about 4 hours) and scored once. Nothing below changes a model, a setting or a primary test.
+
+| Decision | Instead of | Why |
+|---|---|---|
+| Skip-a-day deciles: each stock's first valid return of the target month is dropped, delisting returns are kept, a stock with no return left is left out that month, and the factors leave out the first trading day too | Dropping the first calendar trading day for every stock | If a stock did not trade on day 1, its first return covers that day and would keep the bounce. A stock that delisted on day 1 cannot be bought at that close, which is known at that close (585 of 763,048 stock-months) |
+| Gains by five-year block, the share of months won, and the gains without March 2020 and without the five months with the largest gains | | Suggested by an outside review after the read, to show where the gains come from. Descriptive only: the main results keep every month |
+| The aggregate tables of the test go into `results/` (losses, tests, monthly losses, diagnostics) | Keeping them only in `cache/` | The paper's tables and figures can be checked without CRSP. The saved forecasts stay out: they are at the stock level |
+| No inverse-variance position sizing | The sizing exercise of the first outline | It was not in the frozen method. VaR and the decile portfolios already show how the forecasts can be used |
