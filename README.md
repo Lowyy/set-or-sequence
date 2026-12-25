@@ -51,6 +51,8 @@ python -m sos.experiments meancheck     # raw vs winsorised mean target, run onc
 python -m sos.experiments tune          # tuning grid
 python -m sos.experiments static        # static-only MLP, a diagnostic
 python -m sos.experiments s21           # number of epochs of the 21-day DeepSets (one fit)
+python -m sos.experiments rankic        # rank IC of the mean models, a secondary metric
+python -m sos.experiments deciles       # top-minus-bottom decile portfolios, secondary
 python -m sos.walkforward dryrun        # rehearsal of the walk-forward inside 1991-1995
 python -m sos.walkforward test          # the test (refuses to run until the settings are frozen)
 python -m sos.walkforward score test    # losses and primary tests of the test

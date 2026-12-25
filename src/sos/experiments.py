@@ -1,4 +1,5 @@
-"""Running the experiments on the development years: benchmarks, tuning and diagnostics.
+"""Running the experiments on the development years: benchmarks, tuning, diagnostics and
+the secondary measures (rank IC, decile portfolios).
 
 Development uses only data whose target month is in 1973-1995:
     training    target months 1973-1990 (a sample of 150,000 stock-months, the same number
@@ -13,6 +14,8 @@ If the program stops, running it again skips the fits that are already in the le
     python -m sos.experiments static         # the static MLP (a diagnostic, 4 small fits)
     python -m sos.experiments s21            # the number of epochs of S21 (one fit)
     python -m sos.experiments meancheck      # raw vs winsorised mean target (done before tuning)
+    python -m sos.experiments rankic         # rank IC of the mean models (secondary metric)
+    python -m sos.experiments deciles        # top-minus-bottom decile portfolios (secondary)
 """
 
 import json
@@ -24,7 +27,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from . import benchmarks, features, metrics, train
+from . import backtests, benchmarks, features, metrics, train
 from .config import load_config
 from .data import load_daily
 from .losses import pinball_loss, trapezoid_level_weights
@@ -388,6 +391,143 @@ def run_static_mlp(cfg, log=print):
                 f"{row['minutes']} min")
 
 
+# ============================================================ rank IC (mean target)
+
+# The paired comparisons reported for the rank IC: (richer, restricted, what it measures).
+RANK_IC_COMPARISONS = [
+    ("A", "D", "order of any kind"),
+    ("A", "B", "order within the 21-day blocks"),
+    ("B", "D", "which 21-day block each day is in"),
+    ("A", "Ridge, chronological", "non-linear sequence model over a linear one"),
+    ("DeepSets", "static MLP", "the set of days over the static summaries"),
+]
+
+
+def network_forecast(cfg, run_id, family, size, target, version, number_of_static_inputs, va):
+    """Load a saved network and forecast the validation rows.
+
+    B and D are averaged over 16 shuffles, as they will be in the test period (the
+    deployed forecast). A, DeepSets and the static MLP read the windows as they are.
+    """
+    model = make_model(family, size, number_of_static_inputs, target, seed=SEED)
+    model.load_state_dict(torch.load(cfg.cache / "runs" / f"{run_id}.pt"))
+    return train.predict(model, va, version, target, number_of_shuffles=16)
+
+
+def mean_validation_forecasts(cfg, log=print):
+    """The deployed mean forecasts of every network and benchmark on the validation rows.
+
+    The networks use the settings chosen by `choose_settings` on the squared error.
+    Returns (forecasts, panel, va), with forecasts a dict name -> array in return units.
+    """
+    panel, scales, tr, va, train_candidates = development_data(cfg)
+    n_static = tr["statics"].shape[1]
+    ledger = pd.read_csv(cfg.cache / "runs" / "ledger.csv")
+    chosen = choose_settings(ledger, "mean")
+    log(f"chosen settings (squared error): {chosen}")
+
+    forecasts = {}
+    for version in ["A", "B", "D"]:
+        run_id = run_id_for("mean", version, chosen["size"], chosen["lstm_learning_rate"], SEED)
+        forecasts[version] = network_forecast(cfg, run_id, "lstm", chosen["size"], "mean",
+                                              version, n_static, va)
+    run_id = run_id_for("mean", "S", chosen["size"], chosen["deepsets_learning_rate"], SEED)
+    forecasts["DeepSets"] = network_forecast(cfg, run_id, "deepsets", chosen["size"], "mean",
+                                             "A", n_static, va)
+    static_runs = ledger[(ledger["target"] == "mean") & (ledger["version"] == "M")]
+    best_static = static_runs.loc[static_runs["val_loss"].idxmin()]
+    forecasts["static MLP"] = network_forecast(cfg, best_static["run_id"], "static", 0, "mean",
+                                               "A", n_static, va)
+    forecasts.update(mean_benchmark_forecasts(cfg, panel, tr, va, train_candidates, log=log))
+    return forecasts, panel, va
+
+
+def run_rank_ic(cfg, log=print):
+    """Rank IC of every mean-target model on the validation years (a secondary metric).
+
+    The rank IC is never used to choose anything. All models are scored on the same
+    validation stock-months. Writes three tables to cache/checks/.
+    """
+    out_dir = cfg.cache / "checks"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    forecasts, panel, va = mean_validation_forecasts(cfg, log=log)
+
+    realised = va["relative_return"].numpy()
+    zero_mse = monthly_mean(realised ** 2, va["month"])
+    monthly_ic, summary = {}, []
+    for name, forecast in forecasts.items():
+        monthly_ic[name] = metrics.rank_ic_by_month(forecast, realised, va["month"])
+        r2 = 1 - monthly_mean(train.score(forecast, va, "mean"), va["month"]) / zero_mse
+        summary.append({"model": name, "r2_pct": 100 * r2,
+                        **metrics.summarise_rank_ic(monthly_ic[name])})
+    summary = pd.DataFrame(summary)
+
+    pairs = []
+    for richer, restricted, meaning in RANK_IC_COMPARISONS:
+        pairs.append({"richer": richer, "restricted": restricted, "measures": meaning,
+                      **metrics.compare_rank_ic(monthly_ic[restricted], monthly_ic[richer])})
+    pairs = pd.DataFrame(pairs)
+
+    summary.to_csv(out_dir / "rank_ic_validation.csv", index=False)
+    pairs.to_csv(out_dir / "rank_ic_pairs_validation.csv", index=False)
+    pd.DataFrame(monthly_ic).to_csv(out_dir / "rank_ic_monthly_validation.csv")
+    with pd.option_context("display.width", 200, "display.max_columns", 20):
+        log("--- rank IC, validation 1991-1995 (one seed; B and D averaged over 16 shuffles)")
+        log(summary.round(4).to_string(index=False))
+        log("--- paired monthly IC differences (richer minus restricted)")
+        log(pairs.round(4).to_string(index=False))
+    return summary, pairs
+
+
+def run_deciles(cfg, log=print):
+    """Top-minus-bottom decile portfolios of every mean forecaster, validation years.
+
+    Each month, stocks are sorted into ten groups on the forecast; we buy the top decile and
+    sell the bottom one for the next month, equal- and value-weighted (market value at the
+    forecast date). Returns are next month's actual returns, delisting returns included.
+    Reported: the average monthly return of each leg and of long-short, its Newey-West t,
+    the annualised Sharpe ratio, the alpha against FF5 + momentum, the turnover and the
+    return after 10 bp per dollar traded. Descriptive, like the rank IC.
+    """
+    out_dir = cfg.cache / "checks"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    forecasts, panel, va = mean_validation_forecasts(cfg, log=log)
+    meta = panel["meta"].iloc[va["rows"]]
+    realised = meta["y_month"].to_numpy()
+    market_cap = meta["cap"].to_numpy()
+    permno = meta["permno"].to_numpy()
+    months = np.asarray(va["month"])
+
+    # FF5 + momentum compounded over each target month (the month after the forecast date)
+    forecast_dates = meta.groupby("month")["date"].first()
+    factors = backtests.monthly_factors(pd.read_parquet(cfg.ff_daily),
+                                        forecast_dates + pd.offsets.MonthBegin(1))
+    factors.index = forecast_dates.index
+
+    rows = []
+    for name, forecast in forecasts.items():
+        if name == "zero":
+            continue                  # every stock has the same forecast: no deciles
+        for weighting in ["equal", "value"]:
+            returns, weights = backtests.decile_portfolios(forecast, realised, months,
+                                                           market_cap, weighting)
+            monthly_turnover = backtests.turnover(weights, permno)
+            alpha = backtests.factor_alpha(returns["long_short"].to_numpy(),
+                                           factors.loc[returns.index])
+            rows.append({"model": name, "weighting": weighting,
+                         "long": returns["long"].mean(), "short": returns["short"].mean(),
+                         **backtests.summary(returns["long_short"],
+                                             monthly_turnover=monthly_turnover),
+                         "turnover": monthly_turnover,
+                         "alpha_monthly": alpha["alpha_monthly"], "alpha_t": alpha["t_stat"]})
+    table = pd.DataFrame(rows)
+    table.to_csv(out_dir / "deciles_validation.csv", index=False)
+    with pd.option_context("display.width", 200, "display.max_columns", 20):
+        log("--- top-minus-bottom decile portfolios, validation 1991-1995 (monthly, decimals)")
+        log(table.round(4).to_string(index=False))
+    return table
+
+
 # ============================================================ check of the mean target
 
 def run_mean_scaling_check(cfg, log=print):
@@ -460,5 +600,9 @@ if __name__ == "__main__":
         run_s21_epochs(cfg, log=log)
     elif stage == "meancheck":
         run_mean_scaling_check(cfg, log=log)
+    elif stage == "rankic":
+        run_rank_ic(cfg, log=log)
+    elif stage == "deciles":
+        run_deciles(cfg, log=log)
     else:
         raise SystemExit(f"unknown stage {stage!r}")

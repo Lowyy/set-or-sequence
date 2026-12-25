@@ -608,3 +608,61 @@ def test_frozen_settings_list_what_is_still_undecided():
     from sos.walkforward import dry_run_settings, undecided
     assert undecided({"a": 1, "b": [2, None], "c": {"d": None}}) == ["/b/1", "/c/d"]
     assert undecided(dry_run_settings()) == []
+
+
+# ---------------------------------------------------------------- value at risk and deciles
+
+def test_hit_rate_is_the_average_of_the_monthly_rates():
+    from sos.backtests import hit_rate_table
+    # 24 months with one stock each (the bootstrap needs more months than its 12-month block).
+    # Even months: 20 valid days, 2 below the 5% quantile (10%). Odd months: 10 days, none (0%).
+    months = np.arange(24)
+    even = months % 2 == 0
+    q = np.zeros((24, len(QUANTILE_LEVELS)))
+    next_days = np.ones((24, 23))
+    next_days[even, :2] = -1.0
+    valid = np.zeros((24, 23), dtype=bool)
+    valid[even, :20] = True
+    valid[~even, :10] = True
+    table = hit_rate_table(q, next_days, valid, months).set_index("level")
+    # pooled over days it would be 24 / 360; each month counts the same, so it is 5%
+    assert table.loc[0.05, "hit rate"] == pytest.approx(0.05)
+
+
+def test_decile_long_short_by_hand():
+    from sos.backtests import decile_portfolios
+    forecast = np.arange(20.0)
+    realised = forecast / 100
+    cap = np.ones(20)
+    cap[19] = 3.0
+    months = np.zeros(20, dtype=int)
+    equal, _ = decile_portfolios(forecast, realised, months, cap, "equal")
+    # top decile: stocks 18 and 19 (0.185 on average), bottom decile: stocks 0 and 1 (0.005)
+    assert equal.loc[0, "long_short"] == pytest.approx(0.18)
+    value, _ = decile_portfolios(forecast, realised, months, cap, "value")
+    assert value.loc[0, "long"] == pytest.approx((0.18 * 1 + 0.19 * 3) / 4)
+
+
+def test_turnover_is_the_share_of_each_leg_replaced():
+    from sos.backtests import decile_portfolios, turnover
+    # 10 stocks, so each decile holds one stock. The top stock changes, the bottom one does not.
+    permno = np.concatenate([np.arange(10), np.arange(10)])
+    forecast = np.concatenate([np.arange(10.0), [0, 1, 2, 3, 4, 5, 6, 7, 9, 8]])
+    months = np.repeat([0, 1], 10)
+    _, weights = decile_portfolios(forecast, np.zeros(20), months, np.ones(20), "equal")
+    assert turnover(weights, permno) == pytest.approx(1.0)
+
+
+def test_costs_use_two_dollars_traded_per_unit_of_turnover():
+    from sos.backtests import summary
+    out = summary(np.array([0.01, 0.02, 0.03]), cost_per_dollar=0.001, monthly_turnover=1.0)
+    assert out["mean_monthly_after_costs"] == pytest.approx(0.02 - 0.002)
+
+
+def test_factor_alpha_recovers_a_known_intercept():
+    from sos.backtests import factor_alpha
+    rng = np.random.default_rng(0)
+    factors = pd.DataFrame(rng.normal(0, 0.04, (120, 6)),
+                           columns=["mkt_rf", "smb", "hml", "rmw", "cma", "mom"])
+    portfolio = 0.01 + 0.5 * factors["mkt_rf"] - 0.3 * factors["mom"]
+    assert factor_alpha(portfolio, factors)["alpha_monthly"] == pytest.approx(0.01)
