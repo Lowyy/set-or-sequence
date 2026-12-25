@@ -699,3 +699,32 @@ def test_risk_terciles_split_every_month_in_three():
     expected = ["low risk"] * 2 + ["middle"] * 2 + ["high risk"] * 2
     assert list(terciles.iloc[:6]) == expected
     assert list(terciles.iloc[6:]) == expected
+
+
+def test_skip_a_day_drops_the_first_return_and_keeps_the_delisting():
+    from sos.diagnostics import skip_first_day
+    nan = np.nan
+    days = np.array([[0.10, 0.01, 0.02],      # normal stock
+                     [nan, 0.05, 0.03],       # no trade on day 1: its first return covers it
+                     [0.01, -0.50, nan],      # delists on day 2 (delisting return on that day)
+                     [-0.30, nan, nan]])      # delists on day 1: nothing left to hold
+    valid = np.isfinite(days)
+    out = skip_first_day(np.where(valid, days, 0.0), valid)
+    assert out[0] == pytest.approx(1.01 * 1.02 - 1)
+    assert out[1] == pytest.approx(0.03)
+    assert out[2] == pytest.approx(-0.50)
+    assert np.isnan(out[3])
+
+
+def test_gains_by_block_and_share_of_months_won():
+    from sos.diagnostics import gains_by_block
+    # A beats D by 0.01 in every month of the first block and loses by 0.01 in the second
+    months = pd.DataFrame({"block": ["1996-2000"] * 12 + ["2001-2005"] * 12})
+    wiggle = np.tile([-0.001, 0.001], 6)
+    losses = pd.DataFrame({"dist D": np.ones(24),
+                           "dist A": np.r_[0.99 + wiggle, 1.01 + wiggle]})
+    table = gains_by_block(losses, months, [("dist", "A", "D")]).set_index("block")
+    assert table.loc["1996-2000", "richer_wins"] == 1.0
+    assert table.loc["2001-2005", "richer_wins"] == 0.0
+    assert table.loc["1996-2000", "gain_pct"] == pytest.approx(1.0)
+    assert table.loc["all", "gain_pct"] == pytest.approx(0.0, abs=1e-12)

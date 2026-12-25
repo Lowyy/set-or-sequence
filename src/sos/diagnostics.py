@@ -12,7 +12,11 @@ Distribution target
 Mean target
   - the rank IC of every model, and the paired monthly IC differences for five pairs;
   - top-minus-bottom decile portfolios, equal- and value-weighted, with the alpha against
-    FF5 + momentum, the turnover and the return after costs.
+    FF5 + momentum, the turnover and the return after costs;
+  - the same portfolios bought one day later (skip a day), against the bid-ask bounce.
+Over time
+  - the gains of every primary and secondary pair by five-year block, with the share of months
+    won, the monthly loss differences, and the months that make up most of each gain.
 
 None of these numbers is used to choose anything, and none of them is in the Holm family.
 The tables go to <cache>/walkforward/<run>/results/diagnostics/.
@@ -215,28 +219,39 @@ def rank_ic_tables(mean, data, log=print):
     return pd.DataFrame(summary), pd.DataFrame(pairs), pd.DataFrame(monthly_ic)
 
 
-def decile_tables(cfg, mean, data, log=print):
-    """Top-minus-bottom decile portfolios of every mean model, equal- and value-weighted.
+def target_month_factors(cfg, data, skip_first_day=False):
+    """FF5 + momentum compounded over each target month (indexed by month number).
 
-    We buy the decile with the highest forecast and sell the one with the lowest, hold for the
-    target month and use the actual return (delisting returns included). The alpha is against
-    FF5 + momentum compounded over the same target month."""
-    months = data["month"]
-    forecast_dates = pd.Series(data["date"]).groupby(months).first()
-    factors = backtests.monthly_factors(pd.read_parquet(cfg.ff_daily),
-                                        pd.to_datetime(forecast_dates) + pd.offsets.MonthBegin(1))
+    With skip_first_day, the first trading day of each month is left out, so that the factors
+    cover the same days as the skip-a-day portfolios."""
+    ff = pd.read_parquet(cfg.ff_daily)
+    if skip_first_day:
+        period = pd.to_datetime(ff["date"]).dt.to_period("M")
+        ff = ff[ff.groupby(period).cumcount() > 0]
+    forecast_dates = pd.Series(data["date"]).groupby(data["month"]).first()
+    factors = backtests.monthly_factors(ff, pd.to_datetime(forecast_dates)
+                                        + pd.offsets.MonthBegin(1))
     factors.index = forecast_dates.index
     if factors.isna().any().any():
         raise SystemExit("the factor file does not cover every target month")
+    return factors
 
+
+def decile_tables(forecasts, realised, months, cap, permno, factors, log=print):
+    """Top-minus-bottom decile portfolios of every mean model, equal- and value-weighted.
+
+    forecasts  dict model -> mean forecast of each stock-month
+    realised   the return earned by holding the stock (delisting returns included)
+    cap        market value at the forecast date, for the value weights
+    factors    FF5 + momentum over the same holding period, for the alpha
+
+    We buy the decile with the highest forecast and sell the one with the lowest."""
     rows, monthly = [], {}
-    for name in mean.files:
-        if name in ("rows", "month", "permno", "date", "zero"):
-            continue
+    for name, forecast in forecasts.items():
         for weighting in ["equal", "value"]:
-            returns, weights = backtests.decile_portfolios(mean[name], data["return"], months,
-                                                           data["cap"], weighting)
-            monthly_turnover = backtests.turnover(weights, data["permno"])
+            returns, weights = backtests.decile_portfolios(forecast, realised, months, cap,
+                                                           weighting)
+            monthly_turnover = backtests.turnover(weights, permno)
             alpha = backtests.factor_alpha(returns["long_short"].to_numpy(),
                                            factors.loc[returns.index])
             rows.append({"model": name, "weighting": weighting,
@@ -248,6 +263,101 @@ def decile_tables(cfg, mean, data, log=print):
             monthly[f"{name} {weighting}"] = returns["long_short"]
         log(f"    deciles: {name}")
     return pd.DataFrame(rows), pd.DataFrame(monthly)
+
+
+def skip_first_day(next_days, next_valid):
+    """Next month's return of a position bought at the close of the first trading day,
+    instead of at the close of the forecast date (the last day of the month).
+
+    Why: the first return after the forecast date carries the bid-ask bounce. A stock whose
+    last trade of the month was at the bid looks like it fell, and its next trade at the ask
+    looks like a rebound that no investor could earn. Short-term reversal signals pick this up,
+    so we check whether the decile spreads survive without that day.
+
+    - Each stock's first valid return of the month is dropped. If the stock did not trade on
+      the first day, its first return covers that day too, so it is the one we drop.
+    - Delisting returns are part of the daily returns (on the delisting day), so they stay.
+    - A stock with nothing left after its first return (it delisted on the first day, for
+      example) cannot be bought at that close: NaN, and it is left out that month.
+    """
+    first = np.argmax(next_valid, axis=1)          # position of the first valid return
+    held = next_valid.copy()
+    held[np.arange(len(first)), first] = False
+    growth = np.where(held, 1 + next_days, 1.0).prod(axis=1)
+    return np.where(held.any(axis=1), growth - 1, np.nan)
+
+
+# ============================================================ gains over time
+
+def month_table(data, settings):
+    """One row per month (indexed by month number): the target month and its test block."""
+    dates = pd.to_datetime(pd.Series(data["date"]).groupby(data["month"]).first())
+    target = (dates + pd.offsets.MonthBegin(1)).dt.to_period("M")
+    block = pd.Series("", index=dates.index)
+    for first, last in settings["test_blocks"]:
+        block[(target.dt.year >= first) & (target.dt.year <= last)] = f"{first}-{last}"
+    return pd.DataFrame({"target_month": target.astype(str), "block": block})
+
+
+def all_pairs(settings):
+    """The primary tests and the secondary comparisons, as (target, richer, restricted)."""
+    return [(target, richer, restricted) for target, restricted, richer
+            in settings["primary_tests"] + settings["secondary_comparisons"]]
+
+
+def loss_differences(monthly_losses, months, pairs):
+    """Each month: the restricted model's loss minus the richer model's (positive when the
+    richer model did better). Added up over time, it shows when the gains came."""
+    table = months.copy()
+    for target, richer, restricted in pairs:
+        table[f"{target} {richer} vs {restricted}"] = (monthly_losses[f"{target} {restricted}"]
+                                                       - monthly_losses[f"{target} {richer}"])
+    return table
+
+
+def gains_by_block(monthly_losses, months, pairs):
+    """For each pair, in each five-year block and over the whole test: the gain of the richer
+    model in % of the restricted model's loss, its Newey-West t-statistic, and the share of
+    months in which the richer model had the lower loss."""
+    periods = {block: months["block"] == block for block in months["block"].unique()}
+    periods["all"] = months["block"] != ""
+    rows = []
+    for target, richer, restricted in pairs:
+        restricted_loss = monthly_losses[f"{target} {restricted}"]
+        gain = restricted_loss - monthly_losses[f"{target} {richer}"]
+        for block, inside in periods.items():
+            g = gain[inside].to_numpy()
+            rows.append({"target": target, "richer": richer, "restricted": restricted,
+                         "block": block, "months": len(g),
+                         "gain_pct": 100 * g.mean() / restricted_loss[inside].mean(),
+                         "t_stat": g.mean() / metrics.newey_west_standard_error(g, lags=6),
+                         "richer_wins": (g > 0).mean()})
+    return pd.DataFrame(rows)
+
+
+def influential_months(monthly_losses, months, pairs, top=5):
+    """How much of each distribution gain comes from a few months. For each pair: the gain over
+    all months, without March 2020 (the COVID crash), and without the `top` months with the
+    largest gains, and the share of the total gain that those months make up. Descriptive:
+    the main results keep every month."""
+    rows = []
+    for target, richer, restricted in pairs:
+        if target != "dist":
+            continue                     # the mean target has no gain to explain
+        restricted_loss = monthly_losses[f"{target} {restricted}"]
+        gain = restricted_loss - monthly_losses[f"{target} {richer}"]
+        biggest = gain.nlargest(top).index
+
+        def gain_pct(keep):
+            return 100 * gain[keep].mean() / restricted_loss[keep].mean()
+
+        rows.append({"richer": richer, "restricted": restricted,
+                     "gain_pct": gain_pct(gain.index),
+                     "without_2020_03": gain_pct(months.index[months["target_month"] != "2020-03"]),
+                     f"without_top_{top}": gain_pct(gain.index.difference(biggest)),
+                     f"share_of_gain_from_top_{top}": gain[biggest].sum() / gain.sum(),
+                     "top_months": ", ".join(months.loc[biggest, "target_month"])})
+    return pd.DataFrame(rows)
 
 
 # ============================================================ everything
@@ -274,7 +384,43 @@ def run(cfg, run_name, log=print):
     groups, group_pairs = level_group_losses(forecasts["dist"], data, main_losses, log=log)
     hit_rates, by_risk, by_day = value_at_risk_checks(forecasts["dist"], data, log=log)
     ic, ic_pairs, ic_monthly = rank_ic_tables(forecasts["mean"], data, log=log)
-    deciles, deciles_monthly = decile_tables(cfg, forecasts["mean"], data, log=log)
+
+    # deciles: every mean model except the zero forecast, which ranks nothing
+    mean_models = {name: forecasts["mean"][name] for name in forecasts["mean"].files
+                   if name not in ("rows", "month", "permno", "date", "zero")}
+    deciles, deciles_monthly = decile_tables(
+        mean_models, data["return"], data["month"], data["cap"], data["permno"],
+        target_month_factors(cfg, data), log=log)
+
+    # the same portfolios, bought at the close of the first trading day of the month. First
+    # check that compounding next month's daily returns gives the monthly return we used above.
+    full_month = np.where(data["next_valid"], 1 + data["next_days"], 1.0).prod(axis=1) - 1
+    if not np.allclose(full_month, data["return"], atol=1e-5):
+        raise SystemExit("compounding next month's daily returns does not give y_month")
+    skip_return = skip_first_day(data["next_days"], data["next_valid"])
+    ok = np.isfinite(skip_return)
+    log(f"skip a day: {(~data['next_valid'][:, 0]).sum():,} stock-months without a return on "
+        f"the first day, {(~ok).sum():,} with no return left (left out)")
+    skip, skip_monthly = decile_tables(
+        {name: forecast[ok] for name, forecast in mean_models.items()}, skip_return[ok],
+        data["month"][ok], data["cap"][ok], data["permno"][ok],
+        target_month_factors(cfg, data, skip_first_day=True), log=log)
+
+    # gains over time, from the monthly losses of the score
+    monthly_losses = pd.read_csv(results / "monthly_losses.csv", index_col=0)
+    months = month_table(data, info["settings"])
+    pairs = all_pairs(info["settings"])
+    by_block = gains_by_block(monthly_losses, months, pairs)
+    differences = loss_differences(monthly_losses, months, pairs)
+    influential = influential_months(monthly_losses, months, pairs)
+    # safeguard: over all months, the t-statistics must be those of the primary tests
+    primary = pd.read_csv(results / "primary_tests.csv")
+    for _, test in primary.iterrows():
+        row = by_block[(by_block["target"] == test["target"]) & (by_block["block"] == "all")
+                       & (by_block["richer"] == test["richer"])
+                       & (by_block["restricted"] == test["restricted"])]
+        if not np.isclose(row["t_stat"].item(), test["t_stat"]):
+            raise SystemExit(f"block table does not reproduce the primary test {test.to_dict()}")
 
     groups.to_csv(out / "loss_by_level_group.csv", index=False)
     group_pairs.to_csv(out / "loss_by_level_group_pairs.csv", index=False)
@@ -286,6 +432,11 @@ def run(cfg, run_name, log=print):
     ic_monthly.to_csv(out / "rank_ic_monthly.csv")
     deciles.to_csv(out / "deciles.csv", index=False)
     deciles_monthly.to_csv(out / "deciles_monthly_long_short.csv")
+    skip.to_csv(out / "deciles_skip_a_day.csv", index=False)
+    skip_monthly.to_csv(out / "deciles_skip_a_day_monthly_long_short.csv")
+    by_block.to_csv(out / "gains_by_block.csv", index=False)
+    differences.to_csv(out / "monthly_loss_differences.csv")
+    influential.to_csv(out / "influential_months.csv", index=False)
 
     with pd.option_context("display.width", 220, "display.max_columns", 30):
         log("--- distribution loss by group of levels")
@@ -304,6 +455,12 @@ def run(cfg, run_name, log=print):
         log(ic_pairs.round(4).to_string(index=False))
         log("--- top-minus-bottom decile portfolios (monthly, decimals)")
         log(deciles.round(4).to_string(index=False))
+        log("--- the same, bought at the close of the first trading day")
+        log(skip.round(4).to_string(index=False))
+        log("--- gains by five-year block (richer minus restricted, % of the restricted loss)")
+        log(by_block.round(4).to_string(index=False))
+        log("--- how much of the distribution gains comes from a few months")
+        log(influential.round(4).to_string(index=False))
 
 
 if __name__ == "__main__":
