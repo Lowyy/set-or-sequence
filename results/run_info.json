@@ -1,0 +1,204 @@
+{
+  "settings_fingerprint": "ff60007d447a879f",
+  "data_fingerprint": "c9591b6b9f15db91",
+  "code": {
+    "commit": "78366d63bf12b71d10d9e758f2145512bacac4fc",
+    "uncommitted_files_in_src": [
+      "src/sos/backtests.py",
+      "src/sos/experiments.py"
+    ]
+  },
+  "settings": {
+    "first_training_year": 1973,
+    "test_blocks": [
+      [
+        1996,
+        2000
+      ],
+      [
+        2001,
+        2005
+      ],
+      [
+        2006,
+        2010
+      ],
+      [
+        2011,
+        2015
+      ],
+      [
+        2016,
+        2020
+      ],
+      [
+        2021,
+        2025
+      ]
+    ],
+    "training_sample_size": 150000,
+    "sample_seed": 1729,
+    "seeds": [
+      1729,
+      2026
+    ],
+    "shuffles_at_prediction": 16,
+    "networks": {
+      "dist": {
+        "A": {
+          "family": "lstm",
+          "size": 32,
+          "learning_rate": 0.0003,
+          "epochs": 15
+        },
+        "B": {
+          "family": "lstm",
+          "size": 32,
+          "learning_rate": 0.0003,
+          "epochs": 8
+        },
+        "D": {
+          "family": "lstm",
+          "size": 32,
+          "learning_rate": 0.0003,
+          "epochs": 12
+        },
+        "S": {
+          "family": "deepsets",
+          "size": 32,
+          "learning_rate": 0.0003,
+          "epochs": 8
+        },
+        "S21": {
+          "family": "deepsets",
+          "size": 32,
+          "learning_rate": 0.0003,
+          "epochs": 7
+        },
+        "M": {
+          "family": "static",
+          "size": 0,
+          "learning_rate": 0.001,
+          "epochs": 13
+        }
+      },
+      "mean": {
+        "A": {
+          "family": "lstm",
+          "size": 32,
+          "learning_rate": 0.001,
+          "epochs": 5
+        },
+        "B": {
+          "family": "lstm",
+          "size": 32,
+          "learning_rate": 0.001,
+          "epochs": 3
+        },
+        "D": {
+          "family": "lstm",
+          "size": 32,
+          "learning_rate": 0.001,
+          "epochs": 4
+        },
+        "S": {
+          "family": "deepsets",
+          "size": 32,
+          "learning_rate": 0.001,
+          "epochs": 3
+        },
+        "M": {
+          "family": "static",
+          "size": 0,
+          "learning_rate": 0.001,
+          "epochs": 3
+        }
+      }
+    },
+    "linear_qr": {
+      "learning_rate": 0.003,
+      "chronological": {
+        "weight_decay": 10.0,
+        "epochs": 2
+      },
+      "sorted": {
+        "weight_decay": 0.01,
+        "epochs": 2
+      }
+    },
+    "ridge_alpha": {
+      "chronological": 1.0,
+      "sorted": 10.0
+    },
+    "primary_tests": [
+      [
+        "dist",
+        "D",
+        "A"
+      ],
+      [
+        "dist",
+        "B",
+        "A"
+      ],
+      [
+        "dist",
+        "M",
+        "A"
+      ],
+      [
+        "mean",
+        "D",
+        "A"
+      ],
+      [
+        "mean",
+        "B",
+        "A"
+      ],
+      [
+        "mean",
+        "Ridge_chronological",
+        "A"
+      ]
+    ],
+    "secondary_comparisons": [
+      [
+        "dist",
+        "D",
+        "B"
+      ],
+      [
+        "dist",
+        "S21",
+        "S"
+      ],
+      [
+        "dist",
+        "LinQR_sorted",
+        "A"
+      ],
+      [
+        "dist",
+        "M",
+        "S"
+      ],
+      [
+        "mean",
+        "D",
+        "B"
+      ],
+      [
+        "mean",
+        "M",
+        "A"
+      ],
+      [
+        "mean",
+        "M",
+        "S"
+      ]
+    ]
+  },
+  "created": "2026-12-23 18:39"
+}

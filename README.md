@@ -39,7 +39,8 @@ Stages, in order (each notebook runs from top to bottom on a fresh kernel):
 | 3 | `03_simulation` | checks the method on simulated data | 30 to 60 minutes |
 | 4 | `04_benchmarks` | benchmarks on the validation years | a few minutes |
 | 5 | `05_train` | tuning on the validation years | several hours |
-| 6 | terminal | walk-forward refits and the test, 1996-2025 | 2.5 to 10 hours (132 network fits) |
+| 6 | terminal | walk-forward refits, the test and the diagnostics, 1996-2025 | about 4 hours (132 network fits) |
+| 7 | `06_test_read`, `07_diagnostics`, `08_figures` | read the saved tables in `results/`: primary tests, diagnostics, figures for the paper | seconds |
 
 The long runs can also be started from a terminal, and restart where they stopped:
 
@@ -58,6 +59,10 @@ python -m sos.walkforward test          # the test (refuses to run until the set
 python -m sos.walkforward score test    # losses and primary tests of the test
 python -m sos.diagnostics test          # descriptive checks of the saved test forecasts
 ```
+
+## Results
+
+`results/` holds the aggregate tables of the test run: losses, primary and secondary tests, monthly losses and the diagnostics, with the record of the run (`run_info.json`: settings, data fingerprint and commit; `ledger.csv`: one line per fit). There is no stock-level data in them, so notebooks 06 to 08 run without CRSP. With CRSP, the three last commands above rebuild them in `cache/full/walkforward/test/results/` (add `--config cache/full/config.toml` if that is where the 1970-2025 build is), and notebook 06 copies them into `results/`. The test settings are frozen in `src/sos/walkforward.py` (git tag `test-freeze`).
 
 ## Layout
 
@@ -82,6 +87,8 @@ src/sos/          package
   sim.py          simulated panels and the simulation check
 tests/            unit tests
 notebooks/        one notebook per stage, run in order
+results/          aggregate tables of the test run (no stock-level data)
+paper/            method notes and the figures of the paper
 wrds/             description of the CRSP extract
 ```
 
