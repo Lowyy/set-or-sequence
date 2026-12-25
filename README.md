@@ -56,6 +56,7 @@ python -m sos.experiments deciles       # top-minus-bottom decile portfolios, se
 python -m sos.walkforward dryrun        # rehearsal of the walk-forward inside 1991-1995
 python -m sos.walkforward test          # the test (refuses to run until the settings are frozen)
 python -m sos.walkforward score test    # losses and primary tests of the test
+python -m sos.diagnostics test          # descriptive checks of the saved test forecasts
 ```
 
 ## Layout
@@ -77,6 +78,7 @@ src/sos/          package
   experiments.py  benchmark and tuning runs, with a ledger of finished fits
   walkforward.py  the frozen settings, the walk-forward refits, scores and primary tests
   backtests.py    VaR checks and portfolios
+  diagnostics.py  quantile groups, VaR, rank IC and deciles on the test forecasts
   sim.py          simulated panels and the simulation check
 tests/            unit tests
 notebooks/        one notebook per stage, run in order

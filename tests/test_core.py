@@ -666,3 +666,36 @@ def test_factor_alpha_recovers_a_known_intercept():
                            columns=["mkt_rf", "smb", "hml", "rmw", "cma", "mom"])
     portfolio = 0.01 + 0.5 * factors["mkt_rf"] - 0.3 * factors["mom"]
     assert factor_alpha(portfolio, factors)["alpha_monthly"] == pytest.approx(0.01)
+
+
+# ---------------------------------------------------------------- test-period diagnostics
+
+def test_diagnostics_refuse_forecasts_in_another_order():
+    from sos.diagnostics import check_alignment
+    meta = pd.DataFrame({"permno": [10, 11, 12, 13], "month": [0, 0, 1, 1]})
+    rows = np.arange(4)
+    saved = {"rows": rows, "permno": np.array([10, 11, 12, 13]), "month": np.array([0, 0, 1, 1])}
+    check_alignment(saved, rows, meta, "mean")                 # same order: accepted
+    swapped = dict(saved, permno=np.array([11, 10, 12, 13]))
+    with pytest.raises(SystemExit):
+        check_alignment(swapped, rows, meta, "mean")
+
+
+def test_level_groups_cover_every_level_once():
+    from sos.diagnostics import LEVEL_GROUPS, losses_by_group
+    per_level = np.random.default_rng(0).uniform(size=(5, len(QUANTILE_LEVELS)))
+    groups = losses_by_group(per_level)
+    # weighted by their number of levels, the groups give back the average over the 11 levels
+    combined = sum(len(LEVEL_GROUPS[g]) * groups[g] for g in groups) / len(QUANTILE_LEVELS)
+    assert np.allclose(combined, per_level.mean(axis=1))
+    assert sorted(sum(LEVEL_GROUPS.values(), [])) == QUANTILE_LEVELS
+
+
+def test_risk_terciles_split_every_month_in_three():
+    from sos.backtests import predicted_risk_terciles
+    q = np.zeros((12, len(QUANTILE_LEVELS)))
+    q[:, QUANTILE_LEVELS.index(0.95)] = np.tile(np.arange(6.0), 2)    # interval widths 0 to 5
+    terciles = predicted_risk_terciles(q, months=np.repeat([0, 1], 6))
+    expected = ["low risk"] * 2 + ["middle"] * 2 + ["high risk"] * 2
+    assert list(terciles.iloc[:6]) == expected
+    assert list(terciles.iloc[6:]) == expected
