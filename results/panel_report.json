@@ -1,0 +1,13 @@
+{
+  "window": 63,
+  "min_valid": 60,
+  "months": 635,
+  "first": "1973-01-31",
+  "last": "2025-11-28",
+  "eligible": 1289681,
+  "short_window": 15728,
+  "zero_vol": 34,
+  "delist_no_return": 36,
+  "no_next_return": 6,
+  "kept": 1273877
+}
