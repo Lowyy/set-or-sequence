@@ -4,6 +4,8 @@ Does the order of daily stock returns contain predictive information?
 
 My project for Advanced Data Analytics (HEC Lausanne, autumn 2026). I train the same LSTM on the last 63 daily returns of US stocks in three versions: in order, shuffled inside 21-day blocks, and fully shuffled. If the order matters, the chronological version should forecast next month better than the shuffled ones.
 
+The recording (about 15 min) is on YouTube: https://youtu.be/i_hmfSFqfOU
+
 The paper is `paper/Set or Sequence.pdf`.
 
 ## Setup
