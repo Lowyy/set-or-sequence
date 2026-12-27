@@ -19,6 +19,8 @@ models that we want to measure are only a few tenths of a percent, so a threshol
 For fairness between A, B and D, all three use the same starting weights (same seed), the
 same training rows and the same order of mini-batches. Only the shuffling of days differs,
 and it uses its own random generator, so it does not change the batch order.
+
+Drafted with the help of Claude Code.
 """
 
 import copy

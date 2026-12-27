@@ -19,6 +19,8 @@ Four worlds:
 
 If a check fails, something is wrong in the pipeline, and we fix it before touching CRSP.
 Run everything with:  python -m sos.sim
+
+Drafted with the help of Claude Code.
 """
 
 import time

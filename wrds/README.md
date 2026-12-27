@@ -24,3 +24,5 @@ Notes on the file:
 
 - Some (PERMNO, date) pairs appear more than once with identical values. They are dropped; compounding them twice would double-count returns.
 - Delisting rows have blank security fields, so eligibility is read from the ordinary rows.
+
+Drafted with the help of Claude Code.

@@ -40,6 +40,8 @@ knows WHERE in the window the missing days are (and B knows in which 21-day bloc
 Everything that is "learned" from data (the floor, the market scale, the means and standard
 deviations used to standardise, the mean-forecast scale) is computed on training rows only,
 never on validation or test.
+
+Drafted with the help of Claude Code.
 """
 
 from dataclasses import dataclass

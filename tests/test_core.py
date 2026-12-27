@@ -1,6 +1,8 @@
 """Unit tests for the parts where a silent mistake would change the results.
 
 Run with:  python -m pytest tests
+
+Drafted with the help of Claude Code.
 """
 
 import numpy as np

@@ -20,6 +20,8 @@ Mean benchmarks (next month's relative return):
     cro        chronological return ordering (Mohrschladt, 2021): the correlation between the
                last month's daily returns and the number of days until the month ended
     ridge      ridge regression on the 63 days, chronological or sorted
+
+Drafted with the help of Claude Code.
 """
 
 import numpy as np

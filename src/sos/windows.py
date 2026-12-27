@@ -14,6 +14,8 @@ Stock-months are dropped when:
     - there is no return at all in the next month.
 
 The market return over the same days is stored once per month (it is the same for every stock).
+
+Drafted with the help of Claude Code.
 """
 
 from __future__ import annotations

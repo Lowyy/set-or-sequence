@@ -11,6 +11,8 @@ Outputs, written to <cache>/daily/:
     month_end.parquet  one row per (month-end day, PERMNO) with the security's attributes
                     on that day, used to decide eligibility point in time
     mkt.npy, rf.npy  float32 [n_days]: FF market return (Mkt-RF + RF) and risk-free rate
+
+Drafted with the help of Claude Code.
 """
 
 from __future__ import annotations

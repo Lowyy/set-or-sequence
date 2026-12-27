@@ -35,6 +35,8 @@ A folder made with other settings, another data build or another commit is refus
     python -m sos.walkforward dryrun --config <file>   # small rehearsal, development years only
     python -m sos.walkforward test --config <file>     # the real test, once FROZEN_ON is set
     python -m sos.walkforward score test --config <file>
+
+Drafted with the help of Claude Code.
 """
 
 import copy

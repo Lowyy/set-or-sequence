@@ -16,6 +16,8 @@
    forecast. We buy the top decile and sell the bottom one, hold for the month, and measure
    the return, its alpha against the Fama-French five factors plus momentum, the turnover and
    the return after 10 basis points of cost per dollar traded.
+
+Drafted with the help of Claude Code.
 """
 
 import numpy as np

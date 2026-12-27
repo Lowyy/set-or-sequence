@@ -18,6 +18,8 @@ A third, much smaller model is only a diagnostic: the static MLP. It is the same
 window summary at all, so it sees only the static inputs (size, volatility, zero-return share,
 missing days and the window's 11 quantiles). If the LSTM and DeepSets do not beat it, the
 day-by-day window adds nothing beyond these order-free summaries.
+
+Drafted with the help of Claude Code.
 """
 
 import torch

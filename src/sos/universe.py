@@ -10,6 +10,8 @@ A stock is eligible at month-end t if, on that day, it is:
 
 The price and size floors remove microcaps, whose returns are dominated by bid-ask bounce
 and which are too small to trade at any scale.
+
+Drafted with the help of Claude Code.
 """
 
 from __future__ import annotations

@@ -9,6 +9,8 @@ stocks, and we treat the months as the observations.
 
 Why Newey-West: months can still be correlated with the next months (calm and stressed
 periods last), so the standard error allows for correlation up to `lags` months.
+
+Drafted with the help of Claude Code.
 """
 
 import numpy as np

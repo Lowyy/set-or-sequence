@@ -22,6 +22,8 @@ None of these numbers is used to choose anything, and none of them is in the Hol
 The tables go to <cache>/walkforward/<run>/results/diagnostics/.
 
     python -m sos.diagnostics test --config cache/full/config.toml
+
+Drafted with the help of Claude Code.
 """
 
 import json

@@ -1,4 +1,7 @@
-"""Paths to the data, read from config.local.toml at the repository root."""
+"""Paths to the data, read from config.local.toml at the repository root.
+
+Drafted with the help of Claude Code.
+"""
 
 from __future__ import annotations
 

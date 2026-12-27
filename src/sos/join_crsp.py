@@ -11,6 +11,8 @@ removes them. The output is licensed CRSP data, so it is written in the cache (i
 
 Run once:
     python -m sos.join_crsp <first.parquet> <second_csv.zip> <joined.parquet>
+
+Drafted with the help of Claude Code.
 """
 
 import sys

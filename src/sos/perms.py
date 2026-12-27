@@ -18,6 +18,8 @@ a day stays next to the market return of the same day.
 Each window in a batch gets its own random shuffle, and during training a new shuffle is drawn
 every time the window is seen. The random numbers come from a numpy Generator
 (np.random.default_rng(seed)), so a run can be repeated exactly.
+
+Drafted with the help of Claude Code.
 """
 
 import numpy as np

@@ -16,6 +16,8 @@ If the program stops, running it again skips the fits that are already in the le
     python -m sos.experiments meancheck      # raw vs winsorised mean target (done before tuning)
     python -m sos.experiments rankic         # rank IC of the mean models (secondary metric)
     python -m sos.experiments deciles        # top-minus-bottom decile portfolios (secondary)
+
+Drafted with the help of Claude Code.
 """
 
 import json

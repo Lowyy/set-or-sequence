@@ -12,6 +12,8 @@ The distribution forecast is scored against every day of next month. For one sto
 and everything is divided ONCE by the loss divisor (the window's volatility, with its floor).
 Dividing by the volatility is the same as computing the loss on standardised returns
 y_d / sigma, so a volatile stock does not count more just because its returns are bigger.
+
+Drafted with the help of Claude Code.
 """
 
 import torch
