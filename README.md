@@ -1,14 +1,14 @@
 # Set or Sequence?
 
-**Does the order of daily stock returns contain predictive information?**
+Does the order of daily stock returns contain predictive information?
 
-Advanced Data Analytics project, HEC Lausanne, autumn 2026.
+My project for Advanced Data Analytics (HEC Lausanne, autumn 2026). I train the same LSTM on the last 63 daily returns of US stocks in three versions: in order, shuffled inside 21-day blocks, and fully shuffled. If the order matters, the chronological version should forecast next month better than the shuffled ones.
 
-Volatility, skewness, reversal and extreme-return signals summarise the distribution of a stock's past returns and ignore the order in which they happened. This project asks whether that order adds anything. The same LSTM is trained on three versions of each 63-day window of US stock returns: chronological, shuffled within 21-day blocks, and fully shuffled. DeepSets is the permutation-invariant comparison. The models forecast the distribution of next month's daily returns (quantiles) and next month's return.
+The paper is `paper/Set or Sequence.pdf`.
 
 ## Setup
 
-Python 3.13 (x64).
+Python 3.13 (x64):
 
 ```
 python -m venv .venv
@@ -19,79 +19,76 @@ pip install -e .
 
 ## Data
 
-CRSP is licensed and is not included in this repository. You need:
+CRSP is licensed (WRDS, through the university's subscription) and can't be redistributed, so it's not in the repo. You need:
 
-- the CRSP daily stock file in CIZ format, 1970 to 2025 (see `wrds/README.md` for the extract). We downloaded it in two parts, 1970-2000 and 1995-2025, and joined them with `python -m sos.join_crsp <1970-2000.parquet> <1995-2025.zip> <joined.parquet>`;
-- the Fama-French daily factors (five factors and momentum, from the Ken French data library) up to the end of 2025.
+- the CRSP daily stock file, CIZ format, 1970 to 2025 (`wrds/README.md` lists the columns). I downloaded it in two parts and joined them with `python -m sos.join_crsp <1970-2000.parquet> <1995-2025.zip> <joined.parquet>`;
+- the Fama-French daily factors (5 factors and momentum, Ken French data library, public).
 
-Copy `config.example.toml` to `config.local.toml` and point it at these files. Built data goes to `cache/`, which is not tracked. The `sos.experiments` and `sos.walkforward` commands below take `--config <file>` if you keep several data builds.
-
-The development stages (04 and 05) only use target months up to 1995. Our tuning ran on an earlier build that stopped in 2000, made before two fixes to the panel (stocks sorted by PERMNO, and the size percentile ranked before the next-month filters). On the current build the stock-months are the same but the training sample drawn from them is slightly different, so a rerun of the tuning will not match the ledger exactly (see `docs/decision_log.md`).
+Copy `config.example.toml` to `config.local.toml` and put your paths in it. Everything built from CRSP goes to `cache/`, which is not tracked.
 
 ## Running it
 
-Stages, in order (each notebook runs from top to bottom on a fresh kernel):
+The notebooks run in order, each one from top to bottom on a fresh kernel. Times are on my laptop (12-core CPU, no GPU):
 
-| Stage | Notebook | What it does | Time on a laptop CPU |
-|---|---|---|---|
-| 1 | `01_data` | CRSP daily returns, universe | about 1 minute |
-| 2 | `02_windows` | 63-day windows and next-month targets | under 1 minute |
-| 3 | `03_simulation` | checks the method on simulated data | 30 to 60 minutes |
-| 4 | `04_benchmarks` | benchmarks on the validation years | a few minutes |
-| 5 | `05_train` | tuning on the validation years | several hours |
-| 6 | terminal | walk-forward refits, the test and the diagnostics, 1996-2025 | about 4 hours (132 network fits) |
-| 7 | `06_test_read`, `07_diagnostics`, `08_figures` | read the saved tables in `results/`: primary tests, diagnostics, figures for the paper | seconds |
+| Notebook | What it does | Time |
+|---|---|---|
+| `01_data` | CRSP daily returns and the monthly universe | about 3 min |
+| `02_windows` | 63-day windows and next-month targets | under 1 min |
+| `03_simulation` | checks the method on simulated data | 30 to 60 min |
+| `04_benchmarks` | benchmarks on the validation years | a few min |
+| `05_train` | tuning results (the tuning itself runs from the terminal, several hours) | seconds |
+| terminal | walk-forward test 1996-2025, scoring and diagnostics | about 4 hours |
+| `06_test_read`, `07_diagnostics`, `08_figures` | test results, diagnostics, figures and tables of the paper | seconds |
 
-The long runs can also be started from a terminal, and restart where they stopped:
+The long runs, from a terminal (they restart where they stopped):
 
 ```
 python -m pytest tests                  # unit tests
 python -m sos.sim                       # simulation check
-python -m sos.experiments benchmarks    # benchmark scores, 1991-1995
-python -m sos.experiments meancheck     # raw vs winsorised mean target, run once before tuning
+python -m sos.experiments benchmarks    # benchmarks, 1991-1995
+python -m sos.experiments meancheck     # raw vs winsorised mean target, once before tuning
 python -m sos.experiments tune          # tuning grid
-python -m sos.experiments static        # static-only MLP, a diagnostic
-python -m sos.experiments s21           # number of epochs of the 21-day DeepSets (one fit)
-python -m sos.experiments rankic        # rank IC of the mean models, a secondary metric
-python -m sos.experiments deciles       # top-minus-bottom decile portfolios, secondary
-python -m sos.walkforward dryrun        # rehearsal of the walk-forward inside 1991-1995
-python -m sos.walkforward test          # the test (refuses to run until the settings are frozen)
-python -m sos.walkforward score test    # losses and primary tests of the test
-python -m sos.diagnostics test          # descriptive checks of the saved test forecasts
+python -m sos.experiments static        # static MLP
+python -m sos.experiments s21           # epochs of the 21-day DeepSets
+python -m sos.experiments rankic        # rank IC on the validation years
+python -m sos.experiments deciles       # decile portfolios on the validation years
+python -m sos.walkforward dryrun        # rehearsal inside 1991-1995
+python -m sos.walkforward test          # the test (won't run until the settings are frozen)
+python -m sos.walkforward score test    # losses and primary tests
+python -m sos.diagnostics test          # diagnostics on the test forecasts
 ```
+
+The tuning ran on an earlier build of the data (up to 2000), before two small fixes to the panel (see `docs/decision_log.md`), so a rerun draws a slightly different training sample and won't match the saved ledger exactly.
 
 ## Results
 
-`results/` holds the aggregate tables of the test run: losses, primary and secondary tests, monthly losses and the diagnostics, with the record of the run (`run_info.json`: settings, data fingerprint and commit; `ledger.csv`: one line per fit). There is no stock-level data in them, so notebooks 06 to 08 run without CRSP. With CRSP, the three last commands above rebuild them in `cache/full/walkforward/test/results/` (add `--config cache/full/config.toml` if that is where the 1970-2025 build is), and notebook 06 copies them into `results/`. The test settings are frozen in `src/sos/walkforward.py` (git tag `test-freeze`).
+`results/` has the aggregate tables of the test, with no stock-level data, so notebooks 06 to 08 run without CRSP. With CRSP, the last three commands rebuild them and notebook 06 copies them into `results/`; it looks for them in `cache/full/`, so use `cache = "cache/full"` in the config for the 1970-2025 build. The frozen settings are in `src/sos/walkforward.py` (git tag `test-freeze`).
 
 ## Layout
 
 ```
-src/sos/          package
-  config.py       paths from config.local.toml
-  join_crsp.py    joins the two CRSP downloads into one file
-  data.py         CRSP daily returns and FF factors as day x stock arrays
-  universe.py     monthly eligible universe
-  windows.py      63-day input windows and next-month targets
-  features.py     scaling and tensors fed to the networks
-  perms.py        shuffling the days: versions A, B and D
-  models.py       LSTM, DeepSets and the static-only MLP
+src/sos/          the package, one module per step
+  join_crsp.py    joins the two CRSP downloads
+  data.py         daily returns and FF factors as day x stock arrays
+  universe.py     monthly universe
+  windows.py      63-day windows and next-month targets
+  features.py     scaling and inputs of the networks
+  perms.py        shuffling the days (versions A, B and D)
+  models.py       LSTM, DeepSets and static MLP
   losses.py       pinball loss and squared error
   train.py        training loop and forecasts
-  benchmarks.py   historical simulation, filtered HS, HAR, linear models, return signals
-  metrics.py      monthly loss comparisons, Newey-West, bootstrap, Holm, rank IC
-  experiments.py  benchmark and tuning runs, with a ledger of finished fits
-  walkforward.py  the frozen settings, the walk-forward refits, scores and primary tests
-  backtests.py    VaR checks and portfolios
-  diagnostics.py  quantile groups, VaR, rank IC and deciles on the test forecasts
-  sim.py          simulated panels and the simulation check
+  benchmarks.py   historical simulation, HAR, linear models, return signals
+  metrics.py      monthly comparisons, Newey-West, bootstrap, Holm, rank IC
+  experiments.py  benchmark and tuning runs
+  walkforward.py  frozen settings, walk-forward refits and scoring
+  backtests.py    VaR and portfolios
+  diagnostics.py  diagnostics on the test forecasts
+  sim.py          simulation check
+  config.py       paths from config.local.toml
 tests/            unit tests
-notebooks/        one notebook per stage, run in order
-results/          aggregate tables of the test run (no stock-level data)
-paper/            method notes and the figures of the paper
-wrds/             description of the CRSP extract
+notebooks/        one notebook per stage
+results/          aggregate tables of the test
+paper/            the paper and technical notes on the method (method.md)
+wrds/             the CRSP extract
+docs/             decision log
 ```
-
-## Status
-
-The settings were frozen (tag `test-freeze`) and the test was run and scored once, in December 2026. Results are in `results/` and notebooks 06 to 08. The paper is being written.
