@@ -10,3 +10,7 @@ config.local.toml
 
 # Built data: CRSP-derived, never published
 cache/
+
+# Outputs of notebook 08 (the paper itself is the PDF in paper/)
+paper/figures/
+paper/tables/
